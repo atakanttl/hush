@@ -97,7 +97,8 @@ func (p *pixelCanvas) drawrain() {
 		}
 	}
 
-	for i := 0; i < max(2, w/(16*u))+rain/35; i++ {
+	// Use the effective level so muting rain clears both streaks and splashes.
+	for i := 0; i < (max(2, w/(16*u))+3)*rain/100; i++ {
 		age := (t + i*5) % 14
 		if age > 9 {
 			continue
@@ -114,14 +115,15 @@ func (p *pixelCanvas) drawrain() {
 		p.dot(x-r, y, c)
 		p.dot(x+r, y, c)
 	}
-	for i := 0; i < w*h/(60*u*u)*(100+rain)/100; i++ {
+	wind := p.levels[dsp.ChanWind]
+	for i := 0; i < w*h*rain/(3000*u*u); i++ {
 		s := scatter(313*i + 7)
 		speed, c := 2*u, pxSlate
 		if i%4 == 0 {
 			speed, c = 4*u, pxSilver
 		}
-		x := (s%w + w - t*speed/4%w) % w
+		x := (s%w + w - t*speed*wind/280%w) % w
 		y := (s/97 + t*speed) % h
-		p.line(x, y, x-speed/4, y+speed/2, c)
+		p.line(x, y, x-speed*wind/280, y+speed/2, c)
 	}
 }

@@ -55,7 +55,7 @@ func (p *pixelCanvas) drawporch() {
 	}
 
 	// Independent orbits and pulses keep the lights from blinking in unison.
-	for i := 0; i < w/5+w*p.levels[dsp.ChanCrickets]/1400; i++ {
+	for i := 0; i < w*p.levels[dsp.ChanCrickets]/300; i++ {
 		s := scatter(i + 121)
 		// Golden-ratio spacing lets new arrivals fill gaps without moving the others.
 		x := 3 + (640+618*i)%1000*(w-6)/1000 + wave(t+s%63, 2)
@@ -121,7 +121,7 @@ func (p *pixelCanvas) drawporch() {
 		}
 	}
 	// White-hot tongue above the wick, bending gently in the draft.
-	flame := r/2 + r*fire/300 + wave(t*3, 1)
+	flame := (r + wave(t*3, 1)) * fire / 100
 	for j := 0; j < flame; j++ {
 		dx := wave(t*2-j, 10+wind/10) * j / (10 * flame)
 		size := min(j+1, (flame-j)*r/(4*flame))

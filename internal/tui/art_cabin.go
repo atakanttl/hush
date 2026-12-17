@@ -18,7 +18,8 @@ func (p *pixelCanvas) drawcabin() {
 	moon := max(2, r/3)
 	p.disk(x-r/2, h/7, moon, pxSnow)
 	p.disk(x-r/2+moon, h/7-1, moon, pxSky)
-	for i := 0; i < w*h/95; i++ {
+	// The cabin's precipitation falls as snow.
+	for i := 0; i < w*h*p.levels[dsp.ChanRain]/7600; i++ {
 		y := (scatter(i+51) + (t+i)/3) % (2 * h / 3)
 		p.dot((scatter(i)+(t+i)*(30+wind)/400)%w, y, pxSilver)
 	}
@@ -104,7 +105,7 @@ func (p *pixelCanvas) drawcabin() {
 
 	// Smoke rolls up the plume as the wind carries it off the ridge.
 	stack, top := x+side+r/2-lip, peak-1
-	for j := top - 1; j > 0; j-- {
+	for j := (top - 1) * fire / 100; j > 0; j-- {
 		curl := abs((j+12-(t/2)%12)%12-6) - 3
 		d := j*(35+wind)/100 + curl*min(j, 4)/6
 		smoke := pxCloud
@@ -121,12 +122,16 @@ func (p *pixelCanvas) drawcabin() {
 	p.rect(door-q-1, eave+1, 2*q+3, r-1, pxBlack)
 	p.rect(door-q, eave+2, 2*q+1, r-2, pxRust)
 	p.dot(door+q, base-r/3, pxGold)
-	p.rect(x-lip/2, eave-r/3, lip+1, lip+1, pxGold)
+	upper, lower := pxSlate, pxShade
+	if fire > 0 {
+		upper, lower = pxFlame, pxGold
+	}
+	p.rect(x-lip/2, eave-r/3, lip+1, lip+1, lower)
 	for _, cx := range []int{x - (r+1)/2, x + r + side/2} {
 		cy := base - (r+1)/2
 		p.rect(cx-q-1, cy-q-1, 2*q+3, 2*q+3, pxBlack)
-		p.rect(cx-q, cy-q, 2*q+1, 2*q+1, pxFlame)
-		p.rect(cx-q, cy+1, 2*q+1, q, pxGold)
+		p.rect(cx-q, cy-q, 2*q+1, 2*q+1, upper)
+		p.rect(cx-q, cy+1, 2*q+1, q, lower)
 		if scatter(cx+t/3)%100 < fire*2/3 {
 			p.rect(cx-q, cy-1, q, 1, pxGold)
 		}

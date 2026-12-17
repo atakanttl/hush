@@ -42,7 +42,9 @@ You can also run `go run ./cmd/hush` without a separate build step. Hush uses pu
 
 ## Soundscapes
 
-Press `1`–`9` to crossfade between presets. Each has its own animated scene. At 100 columns or wider, the scene sits beside the mixer. Press `Tab` for the full view at any width.
+Press `1`–`9` to crossfade between presets, or press `p` to browse the gallery. Use the arrow keys and `Enter`, or click a thumbnail. At 80×24 and larger, animated artwork sits beside the mixer. Press `Tab` for the full view.
+
+Turn down the rain to clear the streets, or raise the fire to brighten the cabin windows. Mute and solo affect the scene too. Press `D` to let the sky follow your local time from dawn to dusk. Hush remembers this setting.
 
 ![Nine presets in keyboard order: 1 Deep Work, 2 Rainy Night, 3 Cabin Fire, 4 Midnight Drone, 5 Ocean, 6 Stormwatch, 7 Porch Light, 8 Side B, 9 Last Ferry.](docs/assets/scenes.png)
 
@@ -94,7 +96,9 @@ Use `--key` to tune the drone. For binaural beats, put on headphones and set `--
 
 ## Focus and breaks
 
-Press `f` to start a 25-minute focus session in full view. A singing bowl marks the start of each break and the return to work. Press `Tab` to adjust your mix without stopping the timer.
+Press `f` to start a 25-minute session. **For 45 minutes**, press `Shift+G`, type `45`, press `Enter`, then press `f`. Enter `45/10` to set a 10-minute break too. You can also click the large clock to edit the timer. Changing the duration during a session restarts the focus countdown.
+
+The controls stay visible throughout focus and breaks. A singing bowl marks each transition, and the scenery warms up and slows down during breaks. Press `Tab` to adjust your mix without stopping the timer.
 
 To work to the sound of rain and spend each five-minute break by the ocean:
 
@@ -150,6 +154,7 @@ Click a channel to select it, drag a slider to set its level, or scroll over the
 | `v` / `a` | Toggle the level visualizer / animated scene |
 | `Tab` / `Esc` | Toggle the full scene / return to the mixer |
 | `t` | Cycle color themes |
+| `D` | Toggle day/night lighting based on local time |
 | `?` | Show or hide shortcuts |
 | `q` or `Ctrl+C` | Fade out and quit |
 
@@ -186,6 +191,7 @@ Run Hush without the interface, control a running session from another terminal,
 | `--no-tui` | Play without the interface. Automatic when stdout is not a terminal. |
 | `--list-presets` | List built-in and saved presets, then exit without opening audio. |
 | `--theme <name>` | Choose `dusk`, `paper`, `forest`, `ember`, `slate` or `mist`. Defaults to the saved theme or automatic selection. |
+| `--day-night` | Enable local-time lighting for this session. Use `--day-night=false` to override a saved preference. |
 | `-h`, `--help` | Show usage. |
 
 Durations accept Go syntax (`25m`, `1h30m`, `5s`) or a whole number of minutes. Use a positive duration up to 24 hours.

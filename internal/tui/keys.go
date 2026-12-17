@@ -78,6 +78,7 @@ const (
 	ActionToggleAnim
 	ActionToggleFullScene
 	ActionCycleTheme
+	ActionToggleDayNight
 	ActionToggleHelp
 	ActionCloseOverlay
 	ActionQuit
@@ -85,6 +86,8 @@ const (
 	// Picker actions
 	ActionPickerPrev
 	ActionPickerNext
+	ActionPickerUp
+	ActionPickerDown
 	ActionPickerLoad
 	ActionPickerDelete
 
@@ -211,7 +214,7 @@ var allBindings = []Binding{
 		HelpKey:        "m / s",
 		HelpDesc:       "Mute / Solo",
 		FooterLabel:    "m mute",
-		FooterOrder:    7,
+		FooterOrder:    8,
 		FooterPriority: 30,
 	},
 	{
@@ -340,7 +343,7 @@ var allBindings = []Binding{
 		HelpDesc:       "Focus / Stop",
 		FooterLabel:    "f focus",
 		FooterOrder:    6,
-		FooterPriority: 40,
+		FooterPriority: 85,
 	},
 	{
 		Mode:   ModeNormal,
@@ -354,13 +357,16 @@ var allBindings = []Binding{
 		Action:   ActionFocusLength,
 		Group:    "Timers & Audio",
 		HelpKey:  "g / G",
-		HelpDesc: "Focus length / set",
+		HelpDesc: "Cycle / set timer",
 	},
 	{
-		Mode:   ModeNormal,
-		Keys:   []string{"G"},
-		Action: ActionFocusCustom,
-		Group:  "Timers & Audio",
+		Mode:           ModeNormal,
+		Keys:           []string{"G"},
+		Action:         ActionFocusCustom,
+		Group:          "Timers & Audio",
+		FooterLabel:    "G set timer",
+		FooterOrder:    7,
+		FooterPriority: 90,
 	},
 	{
 		Mode:     ModeNormal,
@@ -402,7 +408,7 @@ var allBindings = []Binding{
 		HelpKey:        "tab",
 		HelpDesc:       "Full scene",
 		FooterLabel:    "tab scene",
-		FooterOrder:    8,
+		FooterOrder:    9,
 		FooterPriority: 25,
 	},
 	{
@@ -413,8 +419,16 @@ var allBindings = []Binding{
 		HelpKey:        "t",
 		HelpDesc:       "Cycle theme",
 		FooterLabel:    "t theme",
-		FooterOrder:    9,
+		FooterOrder:    10,
 		FooterPriority: 10,
+	},
+	{
+		Mode:     ModeNormal,
+		Keys:     []string{"D"},
+		Action:   ActionToggleDayNight,
+		Group:    "View & App",
+		HelpKey:  "D",
+		HelpDesc: "Day/night cycle",
 	},
 	{
 		Mode:           ModeNormal,
@@ -424,7 +438,7 @@ var allBindings = []Binding{
 		HelpKey:        "?/esc",
 		HelpDesc:       "Help / Close",
 		FooterLabel:    "? help",
-		FooterOrder:    10,
+		FooterOrder:    11,
 		FooterPriority: 100,
 		AlwaysInFooter: true,
 	},
@@ -442,14 +456,16 @@ var allBindings = []Binding{
 		HelpKey:        "q",
 		HelpDesc:       "Quit",
 		FooterLabel:    "q quit",
-		FooterOrder:    11,
+		FooterOrder:    12,
 		FooterPriority: 100,
 		AlwaysInFooter: true,
 	},
 
 	// ModePicker
-	{Mode: ModePicker, Keys: []string{"up", "k"}, Action: ActionPickerPrev},
-	{Mode: ModePicker, Keys: []string{"down", "j"}, Action: ActionPickerNext},
+	{Mode: ModePicker, Keys: []string{"left", "h"}, Action: ActionPickerPrev},
+	{Mode: ModePicker, Keys: []string{"right", "l"}, Action: ActionPickerNext},
+	{Mode: ModePicker, Keys: []string{"up", "k"}, Action: ActionPickerUp},
+	{Mode: ModePicker, Keys: []string{"down", "j"}, Action: ActionPickerDown},
 	{Mode: ModePicker, Keys: []string{"enter"}, Action: ActionPickerLoad},
 	{Mode: ModePicker, Keys: []string{"d"}, Action: ActionPickerDelete},
 	{Mode: ModePicker, Keys: []string{"esc"}, Action: ActionCloseOverlay},

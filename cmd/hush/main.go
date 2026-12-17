@@ -72,6 +72,7 @@ func runMain(args []string, stdout, stderr io.Writer) int {
 		noTUIFlag        bool
 		listPresets      bool
 		themeFlag        string
+		dayNightFlag     bool
 	)
 
 	fs.StringVar(&presetFlag, "preset", "", "Starting preset name")
@@ -91,6 +92,7 @@ func runMain(args []string, stdout, stderr io.Writer) int {
 	fs.BoolVar(&noTUIFlag, "no-tui", false, "Run headless without TUI")
 	fs.BoolVar(&listPresets, "list-presets", false, "List built-in and saved presets and exit")
 	fs.StringVar(&themeFlag, "theme", "", "TUI theme: dusk, paper, forest, ember, slate, mist")
+	fs.BoolVar(&dayNightFlag, "day-night", false, "Tint the scenery according to local time")
 
 	if err := fs.Parse(args); err != nil {
 		if errors.Is(err, flag.ErrHelp) {
@@ -394,6 +396,9 @@ func runMain(args []string, stdout, stderr io.Writer) int {
 		Warnings:        warnings,
 	}
 
+	if setFlags["day-night"] {
+		opts.DayNight = &dayNightFlag
+	}
 	tuiErr := tui.Run(opts)
 
 	sigCh := make(chan os.Signal, 2)
@@ -904,6 +909,7 @@ Flags:
   --no-tui               Run headless without TUI
   --list-presets         List presets and exit
   --theme <name>         TUI theme: dusk, paper, forest, ember, slate, mist
+  --day-night            Tint scenery according to local time (D to toggle)
   -h, --help             Show this help
 `)
 }

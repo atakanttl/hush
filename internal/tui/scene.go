@@ -53,12 +53,36 @@ func (m Model) renderLofiScene(w, h int) []string {
 	if draw := presetArt[m.activePreset.Name]; draw != nil && m.activePreset.BuiltIn && w >= 32 && h >= 12 {
 		p := pixelCanvas{w: w, h: 2 * h, tick: c.tick, levels: c.levels, resting: c.resting, pixels: make([]byte, 2*w*h)}
 		draw(&p)
-		return p.render(m.theme)
+		var previous []byte
+		fade := m.fadeProgress()
+		if old := presetArt[m.fade.name]; old != nil && fade < 1 && m.theme.scene.rock != "" && lipgloss.ColorProfile() <= termenv.ANSI256 {
+			prior := pixelCanvas{w: w, h: 2 * h, tick: c.tick, levels: m.fade.levels, pixels: make([]byte, len(p.pixels))}
+			old(&prior)
+			previous = prior.pixels
+		}
+		pal := m.scenePalette()
+		// Window light follows the audible fire level, including solo and mute.
+		light := func(name string, fire int) float64 {
+			if name == "Cabin Fire" || name == "Porch Light" {
+				return float64(fire) / 100
+			}
+			return 1
+		}
+		glow := light(m.activePreset.Name, c.levels[dsp.ChanFire])*fade + light(m.fade.name, m.fade.levels[dsp.ChanFire])*(1-fade)
+		for _, idx := range []byte{pxFlame, pxGold} {
+			pal[idx] = string(blend(lipgloss.Color(pal[pxShade]), lipgloss.Color(pal[idx]), glow))
+		}
+		return p.render(m.theme, pal, previous, fade)
 	}
 	// Keep the responsive coastal panorama for custom mixes and shallow strips.
 	c.cells = make([]coastCell, w*h)
 	if lipgloss.ColorProfile() > termenv.ANSI256 {
 		c.colors = sceneColors{}
+	} else if day, warm := m.light(); c.colors.rock != "" && day+warm > 0 {
+		pal := m.scenePalette()
+		for i, idx := range []byte{pxSky, pxDusk, pxCloud, pxHaze} {
+			c.colors.sky[i] = lipgloss.Color(pal[idx])
+		}
 	}
 	c.sky()
 	c.sea()

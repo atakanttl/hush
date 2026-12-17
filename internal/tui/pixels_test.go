@@ -21,6 +21,7 @@ func TestPresetArt(t *testing.T) {
 		if presetArt[pr.Name] == nil || m.activePreset.Name != pr.Name {
 			t.Fatalf("missing art for %s", pr.Name)
 		}
+		m.handleTick(m.now.Add(presetRamp))
 		m.animFrame = 0
 		initial := strings.Join(m.renderLofiScene(52, 26), "\n")
 		if other, ok := seen[initial]; ok {

@@ -15,1031 +15,495 @@ import (
 )
 
 var channelSymbols = [dsp.NumChannels]string{
-	dsp.ChanBrown:    "≈",
-	dsp.ChanPink:     "~",
-	dsp.ChanRain:     "⋮",
-	dsp.ChanWind:     "»",
-	dsp.ChanWaves:    "∿",
-	dsp.ChanDrone:    "♪",
-	dsp.ChanFire:     "*",
-	dsp.ChanThunder:  "↯",
-	dsp.ChanVinyl:    "◎",
-	dsp.ChanCrickets: "⋆",
+	dsp.ChanBrown: "≈", dsp.ChanPink: "~", dsp.ChanRain: "⋮", dsp.ChanWind: "»",
+	dsp.ChanWaves: "∿", dsp.ChanDrone: "♪", dsp.ChanFire: "*", dsp.ChanThunder: "↯",
+	dsp.ChanVinyl: "◎", dsp.ChanCrickets: "⋆",
 }
 
 var sparkBlocks = []rune{' ', '▁', '▂', '▃', '▄', '▅', '▆', '▇', '█'}
 
+// Absolute cell coordinates shared by the renderer and mouse hit testing.
 type layoutGeometry struct {
-	wide        bool
-	mainMaxH    int
-	chCardX     int
-	chCardY     int
-	chCardW     int
-	chCardH     int
-	pad         int
-	rowStep     int
-	sliderX     int
-	sliderW     int
-	meters      bool
-	sceneW      int
-	statusCardX int
-	statusCardY int
-	statusCardW int
-	statusCardH int
+	chCardX, chCardY, chCardW, chCardH int
+	pad, rowStep, sliderX, sliderW     int
+	meters                             bool
+	sceneW, sceneH                     int
+	headerY, volumeX, volumeW          int
+	presetY, footerY                   int
 }
 
-type presetPillSpan struct {
-	idx    int
-	startX int
-	endX   int
-}
+type presetPillSpan struct{ idx, startX, endX int }
 
-// Rendering and hit testing share these terminal-cell coordinates. The
-// mixer and session always have the same width and share a left edge.
 func computeLayout(w, h int, showViz, showAnim bool) layoutGeometry {
-	if w <= 0 {
-		w = 80
+	l := layoutGeometry{chCardX: 2, chCardW: w - 4, chCardY: 2, rowStep: 1, presetY: h - 3, footerY: h - 1}
+	if h >= 23 {
+		l.headerY, l.chCardY, l.presetY, l.footerY = 1, 4, h-5, h-2
+	} else if h < 17 {
+		l.chCardY, l.presetY = 1, h-2
 	}
-	if h <= 0 {
-		h = 24
-	}
-	mainH := max(1, h-2)
-	wide := w >= 100
-	leftW, sceneW := w, 0
-	if wide && showAnim {
-		leftW = w * 53 / 100
-		sceneW = w - leftW - 1 // one-column gutter
-	}
-
-	const beforeSlider = 2 + 10 + 1 + 3 + 1 // cursor, name, mute/solo and spaces
-	const afterSlider = 1 + 4               // space and percentage
-	innerW := leftW - 4
-	meterCols := 0
-	if showViz && innerW >= 30 {
-		meterCols = 3
-	}
-	pad, rowStep := 0, 1
-	if wide && mainH >= 26 {
-		pad = 1
-		if mainH >= 35 {
-			rowStep = 2
+	if w >= 100 {
+		l.volumeW, l.volumeX = 16, w-24
+		if h >= 24 {
+			l.pad = 1
 		}
 	}
-	mixerH := (dsp.NumChannels-1)*rowStep + 3 + 2*pad
-	return layoutGeometry{
-		wide:        wide,
-		mainMaxH:    mainH,
-		chCardY:     1,
-		chCardW:     leftW,
-		chCardH:     mixerH,
-		pad:         pad,
-		rowStep:     rowStep,
-		sliderX:     2 + beforeSlider,
-		sliderW:     max(1, innerW-beforeSlider-afterSlider-meterCols),
-		meters:      meterCols != 0,
-		sceneW:      sceneW,
-		statusCardY: 1 + mixerH,
-		statusCardW: leftW,
-		statusCardH: mainH - mixerH,
+	if h >= 35 {
+		l.rowStep = 2
 	}
+	l.chCardH = 2 + l.pad + (dsp.NumChannels-1)*l.rowStep
+	l.sceneH = l.presetY - l.chCardY - 2
+	if showAnim && w >= 80 && l.sceneH >= 12 {
+		l.sceneW = min(w*52/100, w-43)
+		l.chCardX = l.sceneW + 6
+		l.chCardW = w - 2 - l.chCardX
+	}
+	l.meters = showViz && l.chCardW >= 32
+	l.sliderX, l.sliderW = l.chCardX+14, l.chCardW-19 // name + mute/solo, then space + percentage
+	if l.meters {
+		l.sliderW -= 3
+	}
+	l.sliderW = max(0, l.sliderW)
+	return l
 }
 
-// channelAt skips the border, padding and any space between rows.
-func (l layoutGeometry) channelAt(y int) (int, bool) {
+// Short terminals page by channel so keyboard selection is never offscreen.
+// Keep the page fixed when clicking another row on it.
+func (l layoutGeometry) firstChannel(selected int) int {
+	rows := max(1, (l.presetY-l.chCardY-2-l.pad)/l.rowStep+1)
+	return selected / rows * rows
+}
+
+func (l layoutGeometry) channelAt(y, selected int) (int, bool) {
 	d := y - l.chCardY - 1 - l.pad
-	return d / l.rowStep, d >= 0 && d%l.rowStep == 0 && d/l.rowStep < dsp.NumChannels
+	i := l.firstChannel(selected) + d/l.rowStep
+	return i, d >= 0 && y < l.presetY && d%l.rowStep == 0 && i < dsp.NumChannels
 }
 
-// View renders the full TUI frame within m.width × m.height.
+// View renders exactly one terminal frame. Prompts take precedence over both
+// the mixer and the immersive scene, without changing the underlying view.
 func (m Model) View() string {
-	w := m.width
-	h := m.height
+	w, h := m.width, m.height
 	if w <= 0 {
 		w = 80
 	}
 	if h <= 0 {
 		h = 24
 	}
-
-	lay := computeLayout(w, h, m.showViz, m.showAnim)
-	mainArea := m.renderMain(w, lay)
-	outLines := make([]string, h)
-	outLines[0] = clampLineWidth(m.renderHeader(w), w)
-	for i, ln := range strings.Split(mainArea, "\n") {
-		if i >= h-2 {
-			break
-		}
-		outLines[i+1] = clampLineWidth(ln, w)
-	}
-	outLines[h-1] = clampLineWidth(m.renderFooter(w), w)
-	return strings.Join(outLines, "\n")
-}
-
-func (m Model) renderMain(w int, lay layoutGeometry) string {
-	h := lay.mainMaxH
-	picker := m.mode == ModePicker || (m.mode == ModeConfirm && m.confirmKind == confirmDeletePreset)
-	// Sheets and input prompts temporarily take precedence over the scene.
-	// Keep the help sheet wide enough for both columns of descriptions.
+	m.theme = m.accentTheme()
+	var lines []string
 	switch {
 	case m.showHelp:
-		return lipgloss.Place(w, h, lipgloss.Center, lipgloss.Center, m.renderHelpCard(min(w, 80), h))
-	case picker && (lay.sceneW == 0 || m.fullScene):
-		return lipgloss.Place(w, h, lipgloss.Center, lipgloss.Center, m.renderPickerCard(min(w, 80), h))
-	case m.fullScene && m.mode == ModeNormal:
-		return m.renderSceneCard(w, h)
-	}
-
-	left := m.renderChannelsCard(lay)
-	if lay.statusCardH >= 3 {
-		left += "\n" + m.renderStatusCard(lay)
-	}
-	if lay.sceneW > 0 {
-		var right string
-		if picker {
-			right = m.renderPickerCard(lay.sceneW, h)
-		} else {
-			right = m.renderSceneCard(lay.sceneW, h)
-		}
-		return lipgloss.JoinHorizontal(lipgloss.Top, left, " ", right)
-	}
-	if m.showAnim && m.mode == ModeNormal {
-		if strip := m.renderSceneCard(w, h-countLines(left)); strip != "" {
-			left += "\n" + strip
-		}
-	}
-	return left
-}
-
-func (m Model) renderHeader(w int) string {
-	brand := m.theme.Brand.Render("♪ hush")
-	sep := m.theme.Muted.Render(" · ")
-	vol := m.theme.Header.Render(fmt.Sprintf("vol %d%%", m.master))
-
-	var statePill string
-	switch {
-	case m.slept:
-		statePill = m.theme.SleptPill.Render("☾ slept")
-	case m.paused:
-		statePill = m.theme.PausedPill.Render("⏸ paused")
+		lines = m.helpView(w, h)
+	case m.mode == ModePicker || (m.mode == ModeConfirm && m.confirmKind == confirmDeletePreset):
+		lines = m.galleryView(w, h)
+	case m.mode != ModeNormal:
+		lines = m.promptView(w, h)
+	case m.fullScene:
+		lines = m.focusView(w, h)
 	default:
-		statePill = m.theme.PlayingPill.Render("▶ playing")
+		lines = m.mixerView(w, h)
 	}
-
-	presetName := m.activePreset.Name
-	if presetName == "" {
-		presetName = "Custom"
-	}
-	modMark := ""
-	if m.modified {
-		modMark = "*"
-	}
-
-	var timerSegs []string
-	if m.timer != nil {
-		fs := m.timer.FocusState()
-		if fs.Phase == timer.PhaseFocus {
-			lbl := fmt.Sprintf("Focus %s", formatClock(fs.Remaining))
-			if fs.Paused {
-				lbl += " (paused)"
-			}
-			timerSegs = append(timerSegs, m.theme.TimerFocus.Render(lbl))
-		} else if fs.Phase == timer.PhaseBreak {
-			lbl := fmt.Sprintf("Break %s", formatClock(fs.Remaining))
-			if fs.Paused {
-				lbl += " (paused)"
-			}
-			timerSegs = append(timerSegs, m.theme.TimerBreak.Render(lbl))
-		}
-		ss := m.timer.SleepState()
-		if ss.Active {
-			timerSegs = append(timerSegs, m.theme.SleptPill.Render("Sleep "+formatClock(ss.Remaining)))
+	out := make([]string, h)
+	for y := range out {
+		if y < len(lines) {
+			out[y] = clampLineWidth(lines[y], w)
 		}
 	}
-
-	buildLine := func(pName string, includeTimers bool) string {
-		parts := []string{brand, m.theme.Header.Render(pName + modMark), statePill}
-		if includeTimers {
-			parts = append(parts, timerSegs...)
-		}
-		left := strings.Join(parts, sep)
-		gap := w - lipgloss.Width(left) - lipgloss.Width(vol)
-		if gap >= 2 {
-			return left + strings.Repeat(" ", gap) + vol
-		}
-		return left + sep + vol
-	}
-
-	// 1. Try full header with timers.
-	if len(timerSegs) > 0 {
-		line := buildLine(presetName, true)
-		over := lipgloss.Width(line) - w
-		if over <= 0 {
-			return line
-		}
-		// The countdown has no second home when the mixer is hidden.
-		if available := lipgloss.Width(presetName) - over; m.fullScene && available >= 1 {
-			return buildLine(truncateRunesWithEllipsis(presetName, available), true)
-		}
-	}
-
-	// 2. Move timer segments out of header (they live in status card).
-	line := buildLine(presetName, false)
-	if lipgloss.Width(line) <= w {
-		return line
-	}
-
-	// 3. Truncate preset name with ellipsis.
-	baseNoName := buildLine("", false)
-	availForName := w - lipgloss.Width(baseNoName)
-	if availForName >= 2 {
-		truncName := truncateRunesWithEllipsis(presetName, availForName)
-		line = buildLine(truncName, false)
-		if lipgloss.Width(line) <= w {
-			return line
-		}
-	}
-
-	// 4. Last-resort clamp for ultra-narrow terminals.
-	return clampLineWidth(line, w)
-}
-
-func (m Model) renderChannelsCard(lay layoutGeometry) string {
-	innerW := lay.chCardW - 4
-	if innerW < 10 {
-		innerW = 10
-	}
-
-	noSolo := true
-	for _, s := range m.soloed {
-		if s {
-			noSolo = false
-			break
-		}
-	}
-
-	rows := make([]string, dsp.NumChannels)
-	for i := 0; i < dsp.NumChannels; i++ {
-		ch := dsp.Channel(i)
-		selected := i == m.selected
-
-		cursor := "  "
-		if selected {
-			cursor = m.theme.Cursor.Render("› ")
-		}
-
-		sym := channelSymbols[i]
-		nameStr := fmt.Sprintf("%-8s", ch.DisplayName())
-		if selected {
-			nameStr = m.theme.SelectedRow.Render(sym + " " + nameStr)
-		} else {
-			nameStr = m.theme.NormalRow.Render(sym + " " + nameStr)
-		}
-
-		mPill := " "
-		if m.muted[i] {
-			mPill = m.theme.MutePill.Render("M")
-		}
-		sPill := " "
-		if m.soloed[i] {
-			sPill = m.theme.SoloPill.Render("S")
-		}
-		pills := mPill + " " + sPill
-
-		pctStr := fmt.Sprintf("%3d%%", m.levels[i])
-		inaudible := m.muted[i] || (!noSolo && !m.soloed[i]) || m.paused || m.slept
-		if inaudible {
-			pctStr = m.theme.Muted.Render(pctStr)
-		} else {
-			pctStr = m.theme.NormalRow.Render(pctStr)
-		}
-
-		meterStr := ""
-		if lay.meters {
-			meterStr = " " + m.renderMiniMeter(m.meters.Channels[i], inaudible)
-		}
-		slider := m.renderSlider(m.levels[i], lay.sliderW, selected, inaudible)
-
-		row := cursor + nameStr + " " + pills + " " + slider + " " + pctStr + meterStr
-		rows[i] = clampLineWidth(row, innerW)
-	}
-
-	pad := strings.Repeat("\n", lay.pad)
-	content := strings.Join(rows, strings.Repeat("\n", lay.rowStep))
-	return m.renderTitledCard("MIXER", lay.chCardW, pad+content+pad)
-}
-
-func (m Model) renderSlider(level, sliderW int, selected, inaudible bool) string {
-	if sliderW <= 0 {
-		return ""
-	}
-	if level <= 0 {
-		if selected {
-			if sliderW == 1 {
-				return m.theme.Muted.Render("○")
-			}
-			return m.theme.Muted.Render("○") + m.theme.SliderEmpty.Render(strings.Repeat("─", sliderW-1))
-		}
-		return m.theme.SliderEmpty.Render(strings.Repeat("─", sliderW))
-	}
-
-	fillStyle := m.theme.SliderFill
-	thumbStyle := m.theme.SliderThumb
-	if inaudible {
-		fillStyle = m.theme.Muted
-		thumbStyle = m.theme.Muted
-	}
-
-	if sliderW == 1 {
-		return thumbStyle.Render("●")
-	}
-
-	thumbIdx := (level*(sliderW-1) + 50) / 100
-	if thumbIdx < 0 {
-		thumbIdx = 0
-	}
-	if thumbIdx >= sliderW {
-		thumbIdx = sliderW - 1
-	}
-
-	leftFill := ""
-	if thumbIdx > 0 {
-		leftFill = fillStyle.Render(strings.Repeat("━", thumbIdx))
-	}
-	rightEmpty := ""
-	if rem := sliderW - 1 - thumbIdx; rem > 0 {
-		rightEmpty = m.theme.SliderEmpty.Render(strings.Repeat("─", rem))
-	}
-	return leftFill + thumbStyle.Render("●") + rightEmpty
-}
-
-func (m Model) renderSceneCard(outerW, maxH int) string {
-	if maxH < 4 || outerW < 20 {
-		return ""
-	}
-	lines := m.renderLofiScene(outerW-4, maxH-2)
-	return m.renderTitledCard("", outerW, strings.Join(lines, "\n"))
-}
-
-func (m Model) renderTitledCard(title string, outerW int, content string) string {
-	if outerW < 4 {
-		return clampLineWidth(content, outerW)
-	}
-	innerW := outerW - 4
-	b := m.theme.Border
-
-	// Top border with subtle integrated section label: ╭─ TITLE ───────╮
-	var top string
-	if title != "" && outerW >= 8 {
-		maxTitleW := outerW - 6
-		t := truncateRunesWithEllipsis(title, maxTitleW)
-		dashes := outerW - 5 - lipgloss.Width(t)
-		if dashes < 1 {
-			dashes = 1
-		}
-		top = b.Render("╭─ ") + m.theme.CardTitle.Render(t) + b.Render(" "+strings.Repeat("─", dashes)+"╮")
-	} else {
-		top = b.Render("╭" + strings.Repeat("─", outerW-2) + "╮")
-	}
-
-	rawLines := strings.Split(content, "\n")
-	out := make([]string, 0, len(rawLines)+2)
-	out = append(out, clampLineWidth(top, outerW))
-
-	side := b.Render("│")
-	for _, ln := range rawLines {
-		clamped := clampLineWidth(ln, innerW)
-		pad := innerW - lipgloss.Width(clamped)
-		if pad < 0 {
-			pad = 0
-		}
-		out = append(out, side+" "+clamped+strings.Repeat(" ", pad)+" "+side)
-	}
-
-	bottom := b.Render("╰" + strings.Repeat("─", outerW-2) + "╯")
-	out = append(out, clampLineWidth(bottom, outerW))
+	// Give Bubble Tea a full-width frame even when every line has margins.
+	out[0] += strings.Repeat(" ", max(0, w-lipgloss.Width(out[0])))
 	return strings.Join(out, "\n")
 }
 
-func (m Model) renderMiniMeter(rms float32, inaudible bool) string {
-	if inaudible || rms <= 0.001 {
-		return m.theme.Muted.Render("▁▁")
+func (m Model) mixerView(w, h int) []string {
+	l := computeLayout(w, h, m.showViz, m.showAnim)
+	lines := make([]string, h)
+	put := func(y int, text string) {
+		if y >= 0 && y < h {
+			lines[y] = "  " + text
+		}
 	}
-	norm := math.Sqrt(float64(rms) / 0.30)
-	if norm > 1 {
-		norm = 1
+	rule := m.theme.Border.Render(strings.Repeat("─", max(0, w-4)))
+	put(l.headerY, m.header(w-4, l.volumeW))
+	if l.chCardY > l.headerY+1 {
+		put(l.headerY+1, rule)
 	}
-	if norm < 0 {
-		norm = 0
+	if l.sceneW > 0 {
+		for i, row := range m.renderLofiScene(l.sceneW, l.sceneH) {
+			put(l.chCardY+i, row)
+		}
 	}
-	idx1 := int(math.Round(norm * 8))
-	if idx1 < 1 {
-		idx1 = 1
+	panel := func(y int, text string) {
+		if y < 0 || y >= h {
+			return
+		}
+		lines[y] += strings.Repeat(" ", max(0, l.chCardX-lipgloss.Width(lines[y]))) + clampLineWidth(text, l.chCardW)
 	}
-	if idx1 > 8 {
-		idx1 = 8
+	active := 0
+	for _, level := range preset.EffectiveLevels(m.levels, m.muted, m.soloed) {
+		if level > 0 {
+			active++
+		}
 	}
-	idx2 := int(math.Round(norm * 6.5))
-	if idx2 < 1 {
-		idx2 = 1
+	count := fmt.Sprintf("%d active", active)
+	title := m.theme.Header.Bold(true).Render("MIXER") + m.theme.Border.Render("  "+strings.Repeat("─", max(0, l.chCardW-len(count)-9))+"  ") + m.theme.Muted.Render(count)
+	panel(l.chCardY, title)
+	anySolo := false
+	for _, solo := range m.soloed {
+		anySolo = anySolo || solo
 	}
-	if idx2 > 8 {
-		idx2 = 8
+	first := l.firstChannel(m.selected)
+	for i := first; i < len(m.levels); i++ {
+		y := l.chCardY + 1 + l.pad + (i-first)*l.rowStep
+		if y >= l.presetY {
+			break
+		}
+		panel(y, m.channelRow(i, l, anySolo))
 	}
-	bars := string([]rune{sparkBlocks[idx1], sparkBlocks[idx2]})
-	if norm > 0.75 {
-		return m.theme.MeterHigh.Render(bars)
+	end := l.chCardY + l.chCardH
+	room := l.presetY - 1 - end
+	if room > 0 {
+		panel(end+min(1, room-1), m.audioLine(l.chCardW))
+		if room >= 3 {
+			panel(end+2, m.timerLine(l.chCardW))
+		}
 	}
-	return m.theme.MeterLow.Render(bars)
+	if l.sceneW == 0 && m.showAnim && room >= 8 {
+		for i, row := range m.renderLofiScene(w-4, room-6) {
+			put(end+5+i, row)
+		}
+	}
+	if end < l.presetY {
+		put(l.presetY-1, rule)
+	}
+	pills, _ := m.presetPillLayout(w - 4)
+	put(l.presetY, pills)
+	if l.presetY+1 < l.footerY {
+		put(l.presetY+1, rule)
+	}
+	put(l.footerY, m.controls(w-4, false))
+	if msg := m.notice(); msg != "" {
+		put(l.footerY, msg)
+	}
+	return lines
 }
 
-func (m Model) renderStatusCard(lay layoutGeometry) string {
-	innerW := max(10, lay.statusCardW-4)
-	maxInnerLines := max(1, lay.statusCardH-2-2*lay.pad)
-
-	var lines []string
-
-	// Save prompt / overwrite confirm replaces or tops the status card cleanly.
-	if m.mode == ModeSaveInput || (m.mode == ModeConfirm && m.confirmKind == confirmOverwritePreset) {
-		lines = append(lines, m.theme.CardTitle.Render("Save Preset"))
-		if m.mode == ModeConfirm && m.confirmKind == confirmOverwritePreset {
-			prompt := fmt.Sprintf("Overwrite %q? y/n", m.confirmTarget)
-			lines = append(lines, clampLineWidth(m.theme.Accent.Render(prompt), innerW))
-		} else {
-			inputLine := "Save as: " + string(m.saveInput) + "█"
-			lines = append(lines, clampLineWidth(m.theme.SelectedRow.Render(inputLine), innerW))
-			if m.saveErr != "" {
-				lines = append(lines, clampLineWidth(m.theme.Error.Render(m.saveErr), innerW))
-			} else {
-				hint := m.theme.Muted.Render("enter save · esc cancel")
-				lines = append(lines, clampLineWidth(hint, innerW))
-			}
-		}
-		lines = append(lines, "")
-	} else if m.mode == ModeFocusInput {
-		lines = append(lines, m.theme.CardTitle.Render("Set Focus Timer"))
-		inputLine := "Duration: " + string(m.focusInput) + "█"
-		lines = append(lines, clampLineWidth(m.theme.SelectedRow.Render(inputLine), innerW))
-		if m.focusErr != "" {
-			lines = append(lines, clampLineWidth(m.theme.Error.Render(m.focusErr), innerW))
-		} else {
-			hint := m.theme.Muted.Render("e.g. 45, 45m, 45/10 · enter set · esc cancel")
-			lines = append(lines, clampLineWidth(hint, innerW))
-		}
-		lines = append(lines, "")
+func (m Model) presetName() string {
+	name := m.activePreset.Name
+	if name == "" {
+		name = "Custom"
 	}
-
-	// 1. Presets line.
-	lines = append(lines, clampLineWidth(m.renderPresetsLine(innerW), innerW))
-
-	// 2. Drone key, binaural, warmth (and custom preset indicator if active preset is not built-in).
-	lines = append(lines, clampLineWidth(m.renderAudioLine(innerW), innerW))
-
-	// 3. Timer line.
-	lines = append(lines, clampLineWidth(m.renderTimerLine(innerW), innerW))
-
-	// 4. Sleep line (if active or slept).
-	if m.slept {
-		sleepMsg := m.theme.SleptPill.Render("☾ Slept") + m.theme.Muted.Render(" · space to resume")
-		lines = append(lines, clampLineWidth(sleepMsg, innerW))
-	} else if m.timer != nil {
-		ss := m.timer.SleepState()
-		if ss.Active {
-			lbl := fmt.Sprintf("Sleep: %s left", formatClock(ss.Remaining))
-			if ss.Fading {
-				lbl = fmt.Sprintf("Sleep: fading %s", formatClock(ss.Remaining))
-			}
-			lines = append(lines, clampLineWidth(m.theme.SleptPill.Render(lbl), innerW))
-		}
+	if m.modified {
+		name += "*"
 	}
-
-	// 5. Inline status message (e.g., copied mix string).
-	if m.statusMsg != "" {
-		lines = append(lines, clampLineWidth(m.theme.Accent.Render(m.statusMsg), innerW))
-	}
-
-	// At 80x24 a single-row history leaves just enough room for a framed
-	// sky strip. Never sacrifice a prompt, timer or warning for it.
-	if m.showViz && len(lines)+2 <= maxInnerLines {
-		compact := !lay.wide && m.showAnim && m.mode == ModeNormal && len(m.warnings) == 0 && maxInnerLines-len(lines) == 5
-		lines = append(lines, m.renderSparkline(innerW, compact)...)
-	}
-
-	// 7. Warnings (if space permits).
-	if len(m.warnings) > 0 && len(lines) < maxInnerLines {
-		warn := m.theme.Error.Render("! " + m.warnings[0])
-		lines = append(lines, clampLineWidth(warn, innerW))
-	}
-
-	pad := strings.Repeat("\n", lay.pad)
-	content := strings.Join(lines[:min(len(lines), maxInnerLines)], "\n")
-	return m.renderTitledCard("SESSION", lay.statusCardW, pad+content+pad)
+	return name
 }
 
-func (m Model) renderAudioLine(innerW int) string {
-	binLabel := "off"
+func (m Model) playbackState() string {
+	switch {
+	case m.slept:
+		return m.theme.SleptPill.Render("☾ slept")
+	case m.paused:
+		return m.theme.PausedPill.Render("⏸ paused")
+	default:
+		return m.theme.PlayingPill.Render("▶ playing")
+	}
+}
+
+func (m Model) header(w, volumeW int) string {
+	brand := m.theme.Accent.Render("▂▅▇▅▂") + m.theme.Header.Bold(true).Render(" hush") + m.theme.Muted.Render("  /  ")
+	if w < 65 {
+		brand = m.theme.Brand.Render("♪ hush  ")
+	}
+	state := m.playbackState()
+	vol := m.theme.Header.Render(fmt.Sprintf("%3d%%", m.master))
+	if volumeW > 0 {
+		vol = m.theme.Muted.Render("volume  ") + m.slider(m.master, volumeW, true, false) + "  " + vol
+	}
+	if m.timer != nil {
+		if fs := m.timer.FocusState(); fs.Phase != timer.PhaseStopped {
+			state += "  " + m.phaseLabel(fs)
+		}
+		if ss := m.timer.SleepState(); ss.Active {
+			state += "  " + m.theme.SleptPill.Render("Sleep "+formatClock(ss.Remaining))
+		}
+	}
+	room := w - lipgloss.Width(brand+state+vol) - 6
+	if room < 4 {
+		brand = ""
+		room = w - lipgloss.Width(state+vol) - 6
+	}
+	if room < 1 {
+		if m.timer != nil {
+			if fs := m.timer.FocusState(); fs.Phase != timer.PhaseStopped {
+				return m.phaseLabel(fs)
+			}
+		}
+		return state
+	}
+	left := brand + m.theme.Header.Bold(true).Render(truncateRunesWithEllipsis(m.presetName(), room)) + "    " + state
+	return left + strings.Repeat(" ", max(1, w-lipgloss.Width(left+vol))) + vol
+}
+
+func (m Model) channelRow(i int, l layoutGeometry, anySolo bool) string {
+	selected := i == m.selected
+	quiet := m.muted[i] || (anySolo && !m.soloed[i]) || m.paused || m.slept
+	style := m.theme.NormalRow
+	if quiet || m.levels[i] == 0 {
+		style = m.theme.Muted
+	}
+	cursor := "  "
+	if selected {
+		style = m.theme.SelectedRow
+		cursor = "› "
+		// Apply the highlight to each span, including gaps. The model is a
+		// value receiver so these changes stay local to the selected row.
+		if m.theme.scene.rock != "" {
+			bg := m.theme.SliderEmpty.GetForeground()
+			style = style.Background(bg)
+			m.theme.SliderEmpty = m.theme.Border.Background(bg)
+			m.theme.Accent = m.theme.Accent.Background(bg)
+			m.theme.Muted = m.theme.Muted.Background(bg)
+			m.theme.MutePill = m.theme.MutePill.Background(bg)
+			m.theme.SoloPill = m.theme.SoloPill.Background(bg)
+			m.theme.MeterLow = m.theme.MeterLow.Background(bg)
+			m.theme.MeterHigh = m.theme.MeterHigh.Background(bg)
+		}
+	}
+	name := fmt.Sprintf("%s%s %-8s", cursor, channelSymbols[i], dsp.Channel(i).DisplayName())
+	mute, solo := style.Render(" "), style.Render(" ")
+	if m.muted[i] {
+		mute = m.theme.MutePill.Render("M")
+	}
+	if m.soloed[i] {
+		solo = m.theme.SoloPill.Render("S")
+	}
+	row := style.Render(name) + mute + solo + m.slider(m.levels[i], l.sliderW, selected, quiet) + style.Render(fmt.Sprintf(" %3d%%", m.levels[i]))
+	if l.meters {
+		meter := style.Render("  ")
+		if rms := m.meters.Channels[i]; !quiet && m.levels[i] > 0 && rms > .001 {
+			v := math.Sqrt(float64(rms) / .30)
+			s := m.theme.MeterLow
+			if v > .75 {
+				s = m.theme.MeterHigh
+			}
+			meter = s.Render(string([]rune{sparkBlock(v), sparkBlock(.8 * v)}))
+		}
+		row += style.Render(" ") + meter
+	}
+	return row
+}
+
+func (m Model) slider(level, w int, selected, quiet bool) string {
+	if w <= 0 {
+		return ""
+	}
+	fill, thumb := m.theme.SliderFill, m.theme.SliderThumb
+	if selected {
+		fill, thumb = m.theme.Accent, m.theme.Accent
+	}
+	if quiet {
+		fill, thumb = m.theme.Muted, m.theme.Muted
+	}
+	idx := (level*(w-1) + 50) / 100
+	if level == 0 {
+		if selected {
+			return thumb.Render("○") + m.theme.SliderEmpty.Render(strings.Repeat("─", w-1))
+		}
+		return m.theme.SliderEmpty.Render(strings.Repeat("─", w))
+	}
+	return fill.Render(strings.Repeat("━", idx)) + thumb.Render("●") + m.theme.SliderEmpty.Render(strings.Repeat("─", w-idx-1))
+}
+
+func sparkBlock(v float64) rune { return sparkBlocks[clampInt(int(math.Round(v*8)), 1, 8)] }
+
+func (m Model) historyLine(w int) string {
+	n := min(len(m.history), max(0, w))
+	var b strings.Builder
+	for _, v := range m.history[len(m.history)-n:] {
+		b.WriteRune(sparkBlock(math.Sqrt(float64(v) / .30)))
+	}
+	return m.theme.Sparkline.Render(b.String())
+}
+
+func (m Model) audioLine(w int) string {
+	bin := "off"
 	if m.binaural > 0 {
-		if m.binaural == float64(int(m.binaural)) {
-			binLabel = fmt.Sprintf("%.0fHz", m.binaural)
-		} else {
-			binLabel = fmt.Sprintf("%.1fHz", m.binaural)
-		}
+		bin = fmt.Sprintf("%gHz", m.binaural)
 	}
-	warmLabel := "0"
-	if m.warmth != 0 {
-		warmLabel = fmt.Sprintf("%+d", m.warmth)
+	label := func(key, value string) string { return m.theme.Muted.Render(key+" ") + m.theme.NormalRow.Render(value) }
+	s := label("Key", m.droneKey.String()) + "   " + label("Binaural", bin) + "   " + label("Warmth", fmt.Sprint(m.warmth))
+	if extra := w - lipgloss.Width(s); m.showViz && extra >= 7 {
+		s += "   " + m.historyLine(extra-3)
 	}
-
-	sep := m.theme.Muted.Render(" · ")
-	compact := m.theme.Muted.Render("Key: ") + m.theme.Accent.Render(m.droneKey.String()) +
-		sep + m.theme.Muted.Render("Bin: ") + m.theme.Accent.Render(binLabel) +
-		sep + m.theme.Muted.Render("Warm: ") + m.theme.Accent.Render(warmLabel)
-
-	verbose := m.theme.Muted.Render("Key: ") + m.theme.Accent.Render(m.droneKey.String()) + m.theme.Muted.Render(" (n/N)") +
-		sep + m.theme.Muted.Render("Bin: ") + m.theme.Accent.Render(binLabel) + m.theme.Muted.Render(" (B)") +
-		sep + m.theme.Muted.Render("Warm: ") + m.theme.Accent.Render(warmLabel) + m.theme.Muted.Render(" (w/W)")
-
-	if !m.activePreset.BuiltIn && m.activePreset.Name != "" {
-		mod := ""
-		if m.modified {
-			mod = "*"
-		}
-		customTag := m.theme.ActivePreset.Render("★ " + m.activePreset.Name + mod)
-		withVerbose := customTag + sep + verbose
-		if lipgloss.Width(withVerbose) <= innerW {
-			return withVerbose
-		}
-		withCompact := customTag + sep + compact
-		if lipgloss.Width(withCompact) <= innerW {
-			return withCompact
-		}
-	}
-
-	if lipgloss.Width(verbose) <= innerW {
-		return verbose
-	}
-	return compact
-}
-
-func (m Model) renderPresetsLine(innerW int) string {
-	s, _ := m.presetPillLayout(innerW)
 	return s
 }
 
-func (m Model) presetPillLayout(innerW int) (string, []presetPillSpan) {
-	builtIns := preset.BuiltIns()
-	normActive := preset.NormalizeName(m.activePreset.Name)
-	mod := ""
-	if m.modified {
-		mod = "*"
-	}
-
-	// In a narrow panel, label the active bank and keep the other
-	// shortcuts clickable as numbers.
-	secondBank := false
-	for _, p := range builtIns[5:] {
-		if preset.NormalizeName(p.Name) == normActive {
-			secondBank = true
-		}
-	}
-	build := func(mode int) (string, []presetPillSpan) {
-		var line strings.Builder
-		var spans []presetPillSpan
-		x := 0
-		for i, p := range builtIns {
-			if i != 0 {
-				line.WriteString("  ")
-				x += 2
-			}
-			active := preset.NormalizeName(p.Name) == normActive
-			num := fmt.Sprintf("%d", i+1)
-			var label string
-			switch mode {
-			case 0: // full names
-				label = num + " " + p.Name
-			case 1, 2: // short names, then active bank only
-				label = num
-				if mode == 1 || (i >= 5) == secondBank {
-					label += " " + p.ShortName()
-				}
-			default: // numbers only
-				label = num
-			}
-			if active {
-				label = m.theme.ActivePreset.Render(label + mod)
-			} else {
-				label = m.theme.PresetNum.Render(num) + m.theme.Muted.Render(strings.TrimPrefix(label, num))
-			}
-			line.WriteString(label)
-			end := x + lipgloss.Width(label)
-			if x < innerW {
-				spans = append(spans, presetPillSpan{idx: i, startX: x, endX: min(end, innerW)})
-			}
-			x = end
-		}
-		return line.String(), spans
-	}
-
-	for mode := 0; ; mode++ {
-		s, spans := build(mode)
-		if mode == 3 || lipgloss.Width(s) <= innerW {
-			return clampLineWidth(s, innerW), spans
-		}
-	}
-}
-
-func (m Model) renderTimerLine(innerW int) string {
-	todayCount := 0
-	if m.stats != nil {
-		todayCount = m.stats.Today(time.Now()).Cycles
-	}
-	todayStr := ""
-	if todayCount > 0 {
-		todayStr = fmt.Sprintf("today: %d", todayCount)
-	}
-
+func (m Model) timerLine(w int) string {
 	if m.timer == nil {
-		base := "f start 25m focus · g length"
-		if todayStr != "" {
-			withToday := base + " · " + todayStr
-			if lipgloss.Width(withToday) <= innerW {
-				return m.theme.Muted.Render(withToday)
-			}
-		}
-		return m.theme.Muted.Render(base)
+		return ""
 	}
 	fs := m.timer.FocusState()
-	if fs.Phase == timer.PhaseStopped {
-		mins := int(fs.FocusDuration.Round(time.Minute) / time.Minute)
-		var durLabel string
-		if mins > 0 && fs.FocusDuration == time.Duration(mins)*time.Minute {
-			durLabel = fmt.Sprintf("%dm", mins)
+	text := fmt.Sprintf("%s focus · %s break", formatCompactDur(fs.FocusDuration), formatCompactDur(fs.BreakDuration))
+	if fs.Phase != timer.PhaseStopped {
+		text = fmt.Sprintf("%s #%d · %s left", fs.Phase, fs.Cycle, formatClock(fs.Remaining))
+	}
+	if m.stats != nil {
+		if n := m.stats.Today(time.Now()).Cycles; n > 0 {
+			today := fmt.Sprintf("today: %d", n)
+			if lipgloss.Width(text)+len(today)+3 > w {
+				text = "focus"
+			}
+			text += " · " + today
+		}
+	}
+	return m.theme.Muted.Render(text)
+}
+
+func (m Model) notice() string {
+	if m.statusMsg != "" {
+		return m.theme.Accent.Render(m.statusMsg)
+	}
+	if len(m.warnings) > 0 {
+		return m.theme.Error.Render("! " + m.warnings[0])
+	}
+	return ""
+}
+
+func (m Model) presetPillLayout(w int) (string, []presetPillSpan) {
+	presets := preset.BuiltIns()
+	var names []string
+	width := 0
+	for i, p := range presets {
+		s := fmt.Sprintf("%d %s", i+1, p.ShortName())
+		if m.modified && m.activePreset.Name == p.Name {
+			s += "*"
+		}
+		names = append(names, s)
+		width += lipgloss.Width(s)
+	}
+	if width+len(names)-1 > w {
+		width = 0
+		for i, p := range presets {
+			if p.Name != m.activePreset.Name || w < 40 {
+				names[i] = fmt.Sprint(i + 1)
+			}
+			width += lipgloss.Width(names[i])
+		}
+	}
+	var b strings.Builder
+	var spans []presetPillSpan
+	x := 0
+	for i, s := range names {
+		if i > 0 {
+			gap := max(1, (w-width)*i/(len(names)-1)-(w-width)*(i-1)/(len(names)-1))
+			b.WriteString(strings.Repeat(" ", gap))
+			x += gap
+		}
+		if x >= w {
+			break
+		}
+		end := x + lipgloss.Width(s)
+		spans = append(spans, presetPillSpan{i, x, min(w, end)})
+		if presets[i].Name == m.activePreset.Name {
+			b.WriteString(m.theme.ActivePreset.Render(s))
 		} else {
-			durLabel = fs.FocusDuration.String()
+			b.WriteString(m.theme.PresetNum.Render(s[:1]) + m.theme.Muted.Render(s[1:]))
 		}
-		base := fmt.Sprintf("f start %s focus · g/G length", durLabel)
-		if todayStr != "" {
-			withToday := base + " · " + todayStr
-			if lipgloss.Width(withToday) <= innerW {
-				return m.theme.Muted.Render(withToday)
-			}
-			shortWithToday := fmt.Sprintf("f %s focus · %s", durLabel, todayStr)
-			if lipgloss.Width(shortWithToday) <= innerW {
-				return m.theme.Muted.Render(shortWithToday)
-			}
-		}
-		return m.theme.Muted.Render(base)
+		x = end
 	}
-
-	var text string
-	var total time.Duration
-	var style lipgloss.Style
-	if fs.Phase == timer.PhaseFocus {
-		text = fmt.Sprintf("Focus #%d · %s left", fs.Cycle, formatClock(fs.Remaining))
-		total = fs.FocusDuration
-		style = m.theme.TimerFocus
-	} else {
-		text = fmt.Sprintf("Break · %s left", formatClock(fs.Remaining))
-		total = fs.BreakDuration
-		style = m.theme.TimerBreak
-	}
-	if fs.Paused {
-		text += " (paused)"
-	}
-
-	styledText := style.Render(text)
-	styledToday := ""
-	todayWidth := 0
-	if todayStr != "" {
-		styledToday = m.theme.Muted.Render(" · " + todayStr)
-		todayWidth = lipgloss.Width(styledToday)
-	}
-
-	barW := innerW - lipgloss.Width(styledText) - 2 - todayWidth
-	if barW < 6 || total <= 0 {
-		if todayWidth > 0 && lipgloss.Width(styledText)+todayWidth <= innerW {
-			return styledText + styledToday
-		}
-		return styledText
-	}
-	if barW > 18 {
-		barW = 18
-	}
-
-	elapsed := total - fs.Remaining
-	if elapsed < 0 {
-		elapsed = 0
-	}
-	if elapsed > total {
-		elapsed = total
-	}
-	frac := float64(elapsed) / float64(total)
-	filled := int(math.Round(frac * float64(barW)))
-	if filled > barW {
-		filled = barW
-	}
-	bar := m.theme.ProgressFill.Render(strings.Repeat("━", filled)) +
-		m.theme.ProgressDim.Render(strings.Repeat("─", barW-filled))
-
-	return styledText + "  " + bar + styledToday
+	return clampLineWidth(b.String(), w), spans
 }
 
-func (m Model) renderSparkline(innerW int, compact bool) []string {
-	labelTop := m.theme.Muted.Render("Level ")
-	labelBot := strings.Repeat(" ", 6)
-	cols := innerW - 6
-	if cols < 4 {
-		labelTop = ""
-		labelBot = ""
-		cols = innerW
-	}
-	if cols > maxHistoryCols {
-		cols = maxHistoryCols
-	}
-
-	// Align history to right edge of sparkline.
-	topRunes := make([]rune, cols)
-	botRunes := make([]rune, cols)
-	offset := cols - len(m.history)
-	for x := 0; x < cols; x++ {
-		hi := x - offset
-		if hi < 0 || hi >= len(m.history) {
-			topRunes[x] = ' '
-			botRunes[x] = '▁'
-			continue
-		}
-		v := float64(m.history[hi])
-		norm := math.Sqrt(v / 0.30)
-		if norm < 0 {
-			norm = 0
-		}
-		if norm > 1 {
-			norm = 1
-		}
-		if compact {
-			norm *= 0.5
-		}
-		steps := int(math.Round(norm * 16))
-		if steps <= 0 {
-			botRunes[x] = '▁'
-			topRunes[x] = ' '
-		} else if steps <= 8 {
-			botRunes[x] = sparkBlocks[steps]
-			topRunes[x] = ' '
-		} else {
-			botRunes[x] = '█'
-			topRunes[x] = sparkBlocks[steps-8]
-		}
-	}
-
-	bottom := m.theme.Sparkline.Render(string(botRunes))
-	if compact {
-		return []string{labelTop + bottom}
-	}
-	return []string{labelTop + m.theme.Sparkline.Render(string(topRunes)), labelBot + bottom}
-}
-
-func (m Model) renderPickerCard(outerW, maxH int) string {
-	innerW := outerW - 4
-	if innerW < 12 {
-		innerW = 12
-	}
-	maxInnerLines := maxH - 2
-	if maxInnerLines < 3 {
-		maxInnerLines = 3
-	}
-
-	presets := m.allPresets()
-	normActive := preset.NormalizeName(m.activePreset.Name)
-
-	var lines []string
-
-	listCap := maxInnerLines - 1
-	if listCap < 1 {
-		listCap = 1
-	}
-
-	start := 0
-	if m.pickerIdx >= listCap {
-		start = m.pickerIdx - listCap + 1
-	}
-	end := start + listCap
-	if end > len(presets) {
-		end = len(presets)
-	}
-
-	for i := start; i < end; i++ {
-		p := presets[i]
-		cursor := "  "
-		if i == m.pickerIdx {
-			cursor = m.theme.Cursor.Render("› ")
-		}
-		tag := "★"
-		if p.BuiltIn {
-			tag = fmt.Sprintf("%d", i+1)
-		}
-		activeMark := ""
-		if preset.NormalizeName(p.Name) == normActive {
-			if m.modified {
-				activeMark = " *"
-			} else {
-				activeMark = " ●"
-			}
-		}
-		keyTag := ""
-		if p.Key != "" {
-			keyTag = " [" + p.Key + "]"
-		}
-		rowText := fmt.Sprintf("%s %s%s%s", tag, p.Name, keyTag, activeMark)
-		var styled string
-		if i == m.pickerIdx {
-			styled = cursor + m.theme.SelectedRow.Render(rowText)
-		} else if preset.NormalizeName(p.Name) == normActive {
-			styled = cursor + m.theme.ActivePreset.Render(rowText)
-		} else {
-			styled = cursor + m.theme.NormalRow.Render(rowText)
-		}
-		lines = append(lines, clampLineWidth(styled, innerW))
-	}
-
-	var bottom string
-	switch {
-	case m.mode == ModeConfirm && m.confirmKind == confirmDeletePreset:
-		bottom = m.theme.Error.Render(fmt.Sprintf("Delete %q? y/n", m.confirmTarget))
-	case m.pickerErr != "":
-		bottom = m.theme.Error.Render(m.pickerErr)
-	default:
-		bottom = m.theme.Muted.Render("enter load · d delete custom · esc close")
-	}
-	lines = append(lines, clampLineWidth(bottom, innerW))
-
-	return m.renderTitledCard("PRESETS", outerW, strings.Join(lines, "\n"))
-}
-
-func (m Model) renderHelpCard(outerW, maxH int) string {
-	innerW := outerW - 4
-	if innerW < 20 {
-		innerW = 20
-	}
-	maxInnerLines := maxH - 2
-	if maxInnerLines < 3 {
-		maxInnerLines = 3
-	}
-
-	entries := HelpEntries()
-	grouped := make(map[string][]HelpEntry)
-	for _, e := range entries {
-		grouped[e.Group] = append(grouped[e.Group], e)
-	}
-
-	leftGroups := []string{"Mixer", "Presets"}
-	rightGroups := []string{"Timers & Audio", "View & App"}
-
-	colGap := 2
-	colW := (innerW - colGap) / 2
-	if colW < 14 {
-		colW = 14
-	}
-
-	buildCol := func(groups []string) []string {
-		var col []string
-		for gi, g := range groups {
-			if gi > 0 {
-				col = append(col, "")
-			}
-			col = append(col, clampLineWidth(m.theme.HelpHeader.Render(g), colW))
-			for _, e := range grouped[g] {
-				keyPart := fmt.Sprintf("%-6s", e.Key)
-				line := m.theme.HelpKey.Render(keyPart) + " " + m.theme.HelpDesc.Render(e.Desc)
-				col = append(col, clampLineWidth(line, colW))
-			}
-		}
-		return col
-	}
-
-	leftCol := buildCol(leftGroups)
-	rightCol := buildCol(rightGroups)
-
-	numRows := len(leftCol)
-	if len(rightCol) > numRows {
-		numRows = len(rightCol)
-	}
-
-	lines := make([]string, 0, numRows)
-
-	for r := 0; r < numRows && len(lines) < maxInnerLines; r++ {
-		var l, rStr string
-		if r < len(leftCol) {
-			l = leftCol[r]
-		}
-		if r < len(rightCol) {
-			rStr = rightCol[r]
-		}
-		pad := colW - lipgloss.Width(l)
-		if pad < 0 {
-			pad = 0
-		}
-		row := l + strings.Repeat(" ", pad+colGap) + rStr
-		lines = append(lines, clampLineWidth(row, innerW))
-	}
-
-	return m.renderTitledCard("SHORTCUTS · ? or esc to close", outerW, strings.Join(lines, "\n"))
-}
-
-func (m Model) renderFooter(w int) string {
-	if m.fullScene && m.mode == ModeNormal && !m.showHelp {
-		return renderFooterLine([]FooterItem{
-			{Label: "tab mixer", Always: true},
-			{Label: "space pause", Priority: 3},
-			{Label: "-+ volume", Priority: 2},
-			{Label: "1-9 preset", Priority: 1},
-			{Label: "f/F focus", Priority: 4},
-			{Label: "? help", Always: true},
-			{Label: "q quit", Always: true},
-		}, w, m.theme.Footer)
-	}
-	return renderFooterLine(FooterItems(), w, m.theme.Footer)
-}
-
-// renderFooterLine builds the single-line footer from binding items, dropping
-// lower-priority non-always items until the rendered width fits w.
-func renderFooterLine(items []FooterItem, w int, style lipgloss.Style) string {
-	active := make([]bool, len(items))
-	for i := range active {
-		active[i] = true
-	}
-
-	joinActive := func() string {
-		var labels []string
-		for i, it := range items {
-			if active[i] {
-				labels = append(labels, it.Label)
-			}
-		}
-		return strings.Join(labels, "  ")
-	}
-
-	for {
-		line := joinActive()
-		if lipgloss.Width(line) <= w {
-			return style.Render(line)
-		}
-		dropIdx := -1
-		for i, it := range items {
-			if !active[i] || it.Always {
+func (m Model) controls(w int, full bool) string {
+	var items []FooterItem
+	for _, it := range FooterItems() {
+		key, _, _ := strings.Cut(it.Label, " ")
+		if full {
+			switch key {
+			case "tab":
+				it.Label = "tab mixer"
+				it.Always = true
+			case "space", "f", "G", "?", "q", "1-9":
+			default:
 				continue
 			}
-			if dropIdx == -1 || it.Priority < items[dropIdx].Priority ||
-				(it.Priority == items[dropIdx].Priority && it.Order > items[dropIdx].Order) {
-				dropIdx = i
+		} else if key == "1-9" || key == "t" || key == "m" {
+			continue
+		}
+		if key == "space" {
+			if m.paused || m.slept {
+				it.Label = "space resume"
+			}
+			if full && m.timer.FocusState().Phase != timer.PhaseStopped {
+				it.Label += " audio"
 			}
 		}
-		if dropIdx == -1 {
+		if key == "f" && m.timer != nil {
+			fs := m.timer.FocusState()
+			if fs.Phase == timer.PhaseStopped {
+				it.Label += " " + formatCompactDur(fs.FocusDuration)
+			} else {
+				it.Label = "f pause"
+				if fs.Paused {
+					it.Label = "f resume"
+				}
+				items = append(items, it)
+				it.Label = "F stop"
+				it.Priority = 65
+			}
+		}
+		items = append(items, it)
+	}
+	plain := renderFooterLine(items, w, lipgloss.NewStyle())
+	parts := strings.Split(plain, "  ")
+	gap := max(2, min(6, 2+(w-lipgloss.Width(plain))/max(1, len(parts)-1)))
+	for i, part := range parts {
+		k, desc, _ := strings.Cut(part, " ")
+		parts[i] = m.theme.Accent.Render(k) + m.theme.Footer.Render(" "+desc)
+	}
+	return strings.Join(parts, strings.Repeat(" ", gap))
+}
+
+func renderFooterLine(items []FooterItem, w int, style lipgloss.Style) string {
+	items = append([]FooterItem(nil), items...)
+	for {
+		var labels []string
+		drop := -1
+		for i, it := range items {
+			labels = append(labels, it.Label)
+			if !it.Always && (drop < 0 || it.Priority < items[drop].Priority || it.Priority == items[drop].Priority && it.Order > items[drop].Order) {
+				drop = i
+			}
+		}
+		line := strings.Join(labels, "  ")
+		if drop < 0 || lipgloss.Width(line) <= w {
 			return style.Render(clampLineWidth(line, w))
 		}
-		active[dropIdx] = false
+		items = append(items[:drop], items[drop+1:]...)
 	}
 }
 
 func formatClock(d time.Duration) string {
-	if d < 0 {
-		d = 0
+	sec := max(0, int(d.Round(time.Second)/time.Second))
+	if sec >= 3600 {
+		return fmt.Sprintf("%d:%02d:%02d", sec/3600, sec/60%60, sec%60)
 	}
-	totalSec := int(d.Round(time.Second) / time.Second)
-	hours := totalSec / 3600
-	mins := (totalSec % 3600) / 60
-	secs := totalSec % 60
-	if hours > 0 {
-		return fmt.Sprintf("%d:%02d:%02d", hours, mins, secs)
-	}
-	return fmt.Sprintf("%02d:%02d", mins, secs)
+	return fmt.Sprintf("%02d:%02d", sec/60, sec%60)
 }
 
-func truncateRunesWithEllipsis(s string, maxWidth int) string {
-	if maxWidth <= 0 {
+func truncateRunesWithEllipsis(s string, w int) string {
+	if w <= 0 {
 		return ""
 	}
-	if lipgloss.Width(s) <= maxWidth {
-		return s
-	}
-	if maxWidth == 1 {
-		return "…"
-	}
-	return ansi.Truncate(s, maxWidth-1, "…")
+	return ansi.Truncate(s, w, "…")
 }
 
-func clampLineWidth(s string, maxWidth int) string {
-	if maxWidth <= 0 {
+func clampLineWidth(s string, w int) string {
+	if w <= 0 {
 		return ""
 	}
-	if lipgloss.Width(s) <= maxWidth {
+	if lipgloss.Width(s) <= w {
 		return s
 	}
-	return ansi.Truncate(s, maxWidth, "")
-}
-
-func countLines(s string) int {
-	if s == "" {
-		return 0
-	}
-	return strings.Count(s, "\n") + 1
+	return ansi.Truncate(s, w, "")
 }

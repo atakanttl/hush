@@ -39,27 +39,38 @@ func pixelPalette(theme string) [16]string {
 	return pal
 }
 
-func (p *pixelCanvas) render(th Theme) []string {
+func (p *pixelCanvas) render(th Theme, pal [16]string, previous []byte, fade float64) []string {
 	profile := lipgloss.ColorProfile()
 	color := th.scene.rock != "" && profile <= termenv.ANSI256
-	var fg, bg [16]string
-	if color {
-		for i, hex := range pixelPalette(th.Name) {
-			ink := profile.Color(hex)
-			fg[i], bg[i] = ink.Sequence(false), ink.Sequence(true)
+	// One interpolated terminal color per distinct old/new palette pair.
+	// Most frames only touch the first 16 entries.
+	var fg, bg [256]string
+	index := func(i int) int {
+		key := int(p.pixels[i])
+		if previous != nil {
+			key += 16 * int(previous[i])
 		}
+		if fg[key] == "" {
+			hex := pal[key%16]
+			if previous != nil {
+				hex = string(blend(lipgloss.Color(pal[key/16]), lipgloss.Color(hex), fade))
+			}
+			ink := profile.Color(hex)
+			fg[key], bg[key] = ink.Sequence(false), ink.Sequence(true)
+		}
+		return key
 	}
 	lines := make([]string, p.h/2)
 	for y := range lines {
 		var b strings.Builder
-		prevTop, prevBottom := byte(255), byte(255)
+		prevTop, prevBottom := -1, -1
 		for x := 0; x < p.w; x++ {
 			i := 2*y*p.w + x
-			top, bottom := p.pixels[i], p.pixels[i+p.w]
 			if !color {
-				b.WriteRune(monoPixel(top, bottom))
+				b.WriteRune(monoPixel(p.pixels[i], p.pixels[i+p.w]))
 				continue
 			}
+			top, bottom := index(i), index(i+p.w)
 			// One foreground/background pair per run, never a style per pixel.
 			if top != prevTop || bottom != prevBottom {
 				b.WriteString("\x1b[")

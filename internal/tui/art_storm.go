@@ -47,7 +47,7 @@ func (p *pixelCanvas) drawstorm() {
 
 	// Only the narrow channel lights up, never the sky. The forks fade first.
 	period := 52 - p.levels[dsp.ChanThunder]/4
-	if age := t % period; age < 7 {
+	if age := t % period; age < 7 && p.levels[dsp.ChanThunder] > 0 {
 		strike := scatter(t / period)
 		x := w*3/4 + strike%(w/10)
 		scale := min(w, h)

@@ -154,6 +154,7 @@ func BuiltIns() []Preset {
 type Config struct {
 	Version    int      `json:"version"`
 	Theme      string   `json:"theme,omitempty"`
+	DayNight   bool     `json:"day_night,omitempty"`
 	Master     int      `json:"master"`
 	LastPreset string   `json:"last_preset,omitempty"`
 	Presets    []Preset `json:"presets,omitempty"`

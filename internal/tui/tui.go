@@ -49,6 +49,7 @@ type Options struct {
 	InitialBinaural float64       // 0, 4, 7, 10
 	InitialWarmth   int           // -2..+2 (mapped to float32(w)*0.5 for Mixer.SetWarmth)
 	ThemeName       string        // "" means auto-detect
+	DayNight        *bool         // nil uses saved preference
 	CustomFocusDur  time.Duration // 0 if not set
 	CustomBreakDur  time.Duration // 0 if not set
 	Notifier        *hooks.Notifier
@@ -118,15 +119,16 @@ type Model struct {
 	mouseDragging bool
 	dragChannel   int
 
-	width     int
-	height    int
-	showHelp  bool
-	showViz   bool
-	showAnim  bool
-	fullScene bool
-	theme     Theme
-	themeIdx  int
-	warnings  []string
+	width      int
+	height     int
+	showHelp   bool
+	helpOffset int
+	showViz    bool
+	showAnim   bool
+	fullScene  bool
+	theme      Theme
+	themeIdx   int
+	warnings   []string
 
 	mode              Mode
 	pickerIdx         int
@@ -139,12 +141,15 @@ type Model struct {
 	confirmTarget     string
 	confirmReturnMode Mode
 
-	meters     dsp.Meters
-	history    []float32
-	lastHistAt time.Time
-	animFrame  int
-	lastAnimAt time.Time
-	tickSeq    int
+	meters           dsp.Meters
+	history          []float32
+	lastHistAt       time.Time
+	animFrame        int
+	lastAnimAt       time.Time
+	now, interaction time.Time
+	fade             sceneFade
+	dayNight         bool
+	tickSeq          int
 }
 
 // New constructs a new TUI Model from Options.
@@ -180,6 +185,11 @@ func New(opts Options) Model {
 		themeName = opts.Store.Theme
 	}
 	th, thIdx := resolveTheme(themeName)
+	dayNight := opts.Store != nil && opts.Store.DayNight
+	if opts.DayNight != nil {
+		dayNight = *opts.DayNight
+	}
+	now := time.Now()
 
 	master := clampInt(opts.InitialMaster, 0, 100)
 	key := opts.InitialKey
@@ -218,6 +228,9 @@ func New(opts Options) Model {
 		fullScene:    tmr.FocusState().Phase == timer.PhaseFocus,
 		theme:        th,
 		themeIdx:     thIdx,
+		now:          now,
+		interaction:  now,
+		dayNight:     dayNight,
 		warnings:     append([]string(nil), opts.Warnings...),
 		mode:         ModeNormal,
 		history:      make([]float32, 0, maxHistoryCols),
@@ -284,6 +297,7 @@ func (m Model) nextTickCmd() tea.Cmd {
 func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	switch msg := msg.(type) {
 	case tea.WindowSizeMsg:
+		m.mouseDragging = false
 		if msg.Width > 0 {
 			m.width = msg.Width
 		}
@@ -300,9 +314,12 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		return m, m.nextTickCmd()
 
 	case tea.KeyMsg:
+		m.interaction = m.now
+		m.mouseDragging = false
 		return m.handleKey(msg)
 
 	case tea.MouseMsg:
+		m.interaction = m.now
 		return m.handleMouse(msg)
 
 	case ctlMsg:
@@ -317,6 +334,7 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 }
 
 func (m *Model) handleTick(now time.Time) {
+	m.now = now
 	if m.statusMsg != "" && !m.statusMsgUntil.IsZero() && now.After(m.statusMsgUntil) {
 		m.statusMsg = ""
 		m.statusMsgUntil = time.Time{}
@@ -394,7 +412,7 @@ func (m *Model) handleTick(now time.Time) {
 
 	if m.showAnim {
 		period := animPlayingPeriod
-		if m.paused || m.slept {
+		if m.paused || m.slept || (m.timer != nil && m.timer.FocusState().Phase == timer.PhaseBreak) {
 			period = animRestingPeriod
 		}
 		if m.lastAnimAt.IsZero() {
@@ -451,13 +469,40 @@ func (m Model) handleMouse(msg tea.MouseMsg) (tea.Model, tea.Cmd) {
 		m.mouseDragging = false
 		return m, nil
 	}
-	if m.mode != ModeNormal || m.showHelp || m.fullScene {
+	if m.mode == ModePicker {
+		switch msg.Button {
+		case tea.MouseButtonWheelUp:
+			return m.execPickerAction(ActionPickerPrev)
+		case tea.MouseButtonWheelDown:
+			return m.execPickerAction(ActionPickerNext)
+		case tea.MouseButtonLeft:
+			if idx, ok := m.galleryLayout().at(msg.X, msg.Y); ok && idx < len(m.allPresets()) && msg.Action == tea.MouseActionPress {
+				m.pickerIdx = idx
+				return m.execPickerAction(ActionPickerLoad)
+			}
+		}
+	}
+	if m.mode != ModeNormal || m.showHelp {
+		return m, nil
+	}
+	if m.fullScene {
+		if msg.Button == tea.MouseButtonLeft && msg.Action == tea.MouseActionPress && m.clockAt(msg.X, msg.Y) {
+			return m.execNormalAction(ActionFocusCustom)
+		}
 		return m, nil
 	}
 
 	lay := computeLayout(m.width, m.height, m.showViz, m.showAnim)
+	if lay.volumeW > 1 && msg.Button == tea.MouseButtonLeft && msg.Action == tea.MouseActionPress && msg.Y == lay.headerY && msg.X >= lay.volumeX && msg.X < lay.volumeX+lay.volumeW {
+		m.dragChannel = -1
+		m.mouseDragging = true
+	}
+	if m.mouseDragging && m.dragChannel == -1 {
+		m.setMaster(sliderLevel(msg.X, lay.volumeX, lay.volumeW))
+		return m, nil
+	}
 	inChannelsCard := msg.X >= lay.chCardX && msg.X < lay.chCardX+lay.chCardW &&
-		msg.Y >= lay.chCardY && msg.Y < lay.chCardY+lay.chCardH
+		msg.Y >= lay.chCardY && msg.Y < min(lay.chCardY+lay.chCardH, lay.presetY)
 
 	if msg.Button == tea.MouseButtonWheelUp || msg.Button == tea.MouseButtonWheelDown {
 		if inChannelsCard {
@@ -471,7 +516,7 @@ func (m Model) handleMouse(msg tea.MouseMsg) (tea.Model, tea.Cmd) {
 		return m, nil
 	}
 
-	chIdx, onRow := lay.channelAt(msg.Y)
+	chIdx, onRow := lay.channelAt(msg.Y, m.selected)
 	onSlider := msg.X >= lay.sliderX && msg.X < lay.sliderX+lay.sliderW
 	if msg.Action == tea.MouseActionPress && msg.Button == tea.MouseButtonLeft {
 		if onRow && inChannelsCard {
@@ -485,12 +530,9 @@ func (m Model) handleMouse(msg tea.MouseMsg) (tea.Model, tea.Cmd) {
 			return m, nil
 		}
 
-		// Built-in preset pills in row 0 of status card.
-		pillY := lay.statusCardY + 1 + lay.pad
-		if lay.statusCardH >= 3 && msg.Y == pillY && msg.X >= lay.statusCardX+2 && msg.X < lay.statusCardX+lay.statusCardW-2 {
-			statusInnerW := lay.statusCardW - 4
-			_, spans := m.presetPillLayout(statusInnerW)
-			relX := msg.X - (lay.statusCardX + 2)
+		if msg.Y == lay.presetY {
+			_, spans := m.presetPillLayout(m.width - 4)
+			relX := msg.X - 2
 			for _, sp := range spans {
 				if relX >= sp.startX && relX < sp.endX {
 					m.loadBuiltIn(sp.idx)
@@ -518,24 +560,18 @@ func (m Model) handleMouse(msg tea.MouseMsg) (tea.Model, tea.Cmd) {
 	return m, nil
 }
 
+func sliderLevel(x, start, width int) int {
+	if width <= 1 {
+		return 100
+	}
+	return (clampInt(x-start, 0, width-1)*100 + (width-1)/2) / (width - 1)
+}
+
 func (m *Model) setChannelFromSliderX(chIdx, x, sliderX, sliderW int) {
 	if chIdx < 0 || chIdx >= dsp.NumChannels || sliderW <= 0 {
 		return
 	}
-	rel := x - sliderX
-	if rel < 0 {
-		rel = 0
-	}
-	if rel >= sliderW {
-		rel = sliderW - 1
-	}
-	var level int
-	if sliderW == 1 {
-		level = 100
-	} else {
-		level = (rel*100 + (sliderW-1)/2) / (sliderW - 1)
-	}
-	level = clampInt(level, 0, 100)
+	level := sliderLevel(x, sliderX, sliderW)
 	if m.levels[chIdx] != level {
 		m.levels[chIdx] = level
 		m.modified = m.levels != m.activePreset.LevelArray()
@@ -550,6 +586,7 @@ func (m *Model) setFullScene(on bool) {
 	m.showHelp = false
 	m.mouseDragging = false
 	if on {
+		m.interaction = m.now
 		m.showAnim = true
 	}
 }
@@ -565,6 +602,14 @@ func (m *Model) stopFocus() {
 }
 
 func (m Model) execNormalAction(action Action) (tea.Model, tea.Cmd) {
+	if m.showHelp && (action == ActionSelectPrev || action == ActionSelectNext) {
+		if action == ActionSelectPrev {
+			m.helpOffset = max(0, m.helpOffset-1)
+		} else {
+			m.helpOffset = min(m.helpOffset+1, max(0, len(HelpEntries())-m.height+1))
+		}
+		return m, nil
+	}
 	switch action {
 	case ActionQuit:
 		return m, tea.Quit
@@ -572,6 +617,7 @@ func (m Model) execNormalAction(action Action) (tea.Model, tea.Cmd) {
 	case ActionToggleHelp:
 		m.mouseDragging = false
 		m.showHelp = !m.showHelp
+		m.helpOffset = 0
 		return m, nil
 
 	case ActionCloseOverlay:
@@ -745,6 +791,18 @@ func (m Model) execNormalAction(action Action) (tea.Model, tea.Cmd) {
 		m.tickSeq++
 		return m, m.nextTickCmd()
 
+	case ActionToggleDayNight:
+		m.dayNight = !m.dayNight
+		if m.store != nil {
+			m.store.DayNight = m.dayNight
+			_ = m.store.Save()
+		}
+		if m.dayNight {
+			m.setStatusMsg("Day/night cycle on · local time")
+		} else {
+			m.setStatusMsg("Day/night cycle off")
+		}
+
 	case ActionCycleTheme:
 		names := ThemeNames()
 		m.themeIdx = (m.themeIdx + 1) % len(names)
@@ -767,20 +825,22 @@ func (m Model) execPickerAction(action Action) (tea.Model, tea.Cmd) {
 	case ActionCloseOverlay:
 		m.mode = ModeNormal
 		m.pickerErr = ""
-	case ActionPickerPrev:
-		if len(presets) > 0 {
-			if m.pickerIdx > 0 {
-				m.pickerIdx--
-			} else {
-				m.pickerIdx = len(presets) - 1
-			}
-			m.pickerErr = ""
+	case ActionPickerPrev, ActionPickerNext, ActionPickerUp, ActionPickerDown:
+		// Vertical wrapping stays in the same column even when the last
+		// row contains only one or two saved mixes.
+		cols := 1
+		if action == ActionPickerUp || action == ActionPickerDown {
+			cols = m.galleryLayout().cols
 		}
-	case ActionPickerNext:
-		if len(presets) > 0 {
-			m.pickerIdx = (m.pickerIdx + 1) % len(presets)
-			m.pickerErr = ""
+		col, row := m.pickerIdx%cols, m.pickerIdx/cols
+		rows := (len(presets)-1-col)/cols + 1
+		if action == ActionPickerUp || action == ActionPickerPrev {
+			row--
+		} else {
+			row++
 		}
+		m.pickerIdx = col + (row+rows)%rows*cols
+		m.pickerErr = ""
 	case ActionPickerLoad:
 		if m.pickerIdx >= 0 && m.pickerIdx < len(presets) {
 			m.loadPreset(presets[m.pickerIdx])
@@ -1013,7 +1073,7 @@ func (m *Model) commitCustomSave(name string) {
 		m.store.LastPreset = p.Name
 		_ = m.store.Save()
 	}
-	m.activePreset = p
+	m.changeScene(p)
 	m.modified = false
 	m.saveInput = nil
 	m.saveErr = ""
@@ -1068,10 +1128,10 @@ func (m *Model) captureSnapshot() mixSnapshot {
 }
 
 func (m *Model) restoreSnapshot(snap mixSnapshot, ramp time.Duration) {
+	m.changeScene(clonePreset(snap.activePreset))
 	m.levels = snap.levels
 	m.muted = snap.muted
 	m.soloed = snap.soloed
-	m.activePreset = clonePreset(snap.activePreset)
 	m.modified = snap.modified
 	m.syncChannelLevels(ramp)
 	if m.droneKey != snap.droneKey {
@@ -1105,7 +1165,7 @@ func (m *Model) popUndo() bool {
 
 func (m *Model) setStatusMsg(msg string) {
 	m.statusMsg = msg
-	m.statusMsgUntil = time.Now().Add(statusMsgTTL)
+	m.statusMsgUntil = m.now.Add(statusMsgTTL)
 }
 
 func (m *Model) nudgeSelected(delta int) {
@@ -1125,6 +1185,9 @@ func (m *Model) nudgeMaster(delta int) {
 
 func (m *Model) setMaster(val int) {
 	m.master = clampInt(val, 0, 100)
+	if m.fullScene && m.timer.FocusState().Phase != timer.PhaseStopped {
+		m.setStatusMsg(fmt.Sprintf("Volume %d%%", m.master))
+	}
 	if m.mixer != nil {
 		m.mixer.SetMaster(float32(m.master)/100.0, nudgeRamp)
 	}
@@ -1181,10 +1244,10 @@ func (m *Model) loadPreset(p preset.Preset) {
 
 func (m *Model) applyPreset(p preset.Preset, ramp time.Duration, persist bool) {
 	cp := clonePreset(p)
+	m.changeScene(cp)
 	m.levels = cp.LevelArray()
 	m.muted = [dsp.NumChannels]bool{}
 	m.soloed = [dsp.NumChannels]bool{}
-	m.activePreset = cp
 	m.modified = false
 	m.syncChannelLevels(ramp)
 

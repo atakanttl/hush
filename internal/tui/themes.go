@@ -19,10 +19,7 @@ type Theme struct {
 	PlayingPill  lipgloss.Style
 	PausedPill   lipgloss.Style
 	SleptPill    lipgloss.Style
-	Card         lipgloss.Style
-	CardTitle    lipgloss.Style
 	Border       lipgloss.Style
-	Cursor       lipgloss.Style
 	SelectedRow  lipgloss.Style
 	NormalRow    lipgloss.Style
 	MutePill     lipgloss.Style
@@ -36,7 +33,6 @@ type Theme struct {
 	PresetNum    lipgloss.Style
 	TimerFocus   lipgloss.Style
 	TimerBreak   lipgloss.Style
-	ProgressFill lipgloss.Style
 	ProgressDim  lipgloss.Style
 	Sparkline    lipgloss.Style
 	Footer       lipgloss.Style
@@ -45,15 +41,12 @@ type Theme struct {
 	HelpKey      lipgloss.Style
 	HelpDesc     lipgloss.Style
 
-	SceneFrame  lipgloss.Style
-	SceneSky    lipgloss.Style
-	SceneWarm   lipgloss.Style
-	SceneFire   lipgloss.Style
-	SceneWater  lipgloss.Style
-	SceneAccent lipgloss.Style
-	SceneGlow   lipgloss.Style
-	SceneFocus  lipgloss.Style
-	scene       sceneColors
+	SceneSky   lipgloss.Style
+	SceneWarm  lipgloss.Style
+	SceneFire  lipgloss.Style
+	SceneWater lipgloss.Style
+	SceneGlow  lipgloss.Style
+	scene      sceneColors
 }
 
 // Sky from zenith to horizon, cliff silhouette and two bands of lantern light.
@@ -250,10 +243,7 @@ func buildTheme(p themePalette, noColor bool) Theme {
 			PlayingPill:  lipgloss.NewStyle().Bold(true),
 			PausedPill:   lipgloss.NewStyle().Faint(true),
 			SleptPill:    lipgloss.NewStyle().Faint(true),
-			Card:         lipgloss.NewStyle().Border(lipgloss.RoundedBorder()).Padding(0, 1),
-			CardTitle:    lipgloss.NewStyle().Bold(true),
 			Border:       lipgloss.NewStyle().Faint(true),
-			Cursor:       lipgloss.NewStyle().Bold(true),
 			SelectedRow:  lipgloss.NewStyle().Bold(true),
 			NormalRow:    lipgloss.NewStyle(),
 			MutePill:     lipgloss.NewStyle().Bold(true).Reverse(true),
@@ -267,7 +257,6 @@ func buildTheme(p themePalette, noColor bool) Theme {
 			PresetNum:    lipgloss.NewStyle().Bold(true),
 			TimerFocus:   lipgloss.NewStyle().Bold(true),
 			TimerBreak:   lipgloss.NewStyle().Bold(true),
-			ProgressFill: lipgloss.NewStyle(),
 			ProgressDim:  lipgloss.NewStyle().Faint(true),
 			Sparkline:    lipgloss.NewStyle(),
 			Footer:       lipgloss.NewStyle().Faint(true),
@@ -275,14 +264,11 @@ func buildTheme(p themePalette, noColor bool) Theme {
 			HelpHeader:   lipgloss.NewStyle().Bold(true).Underline(true),
 			HelpKey:      lipgloss.NewStyle().Bold(true),
 			HelpDesc:     lipgloss.NewStyle(),
-			SceneFrame:   lipgloss.NewStyle().Faint(true),
 			SceneSky:     lipgloss.NewStyle().Faint(true),
 			SceneWarm:    lipgloss.NewStyle().Bold(true),
 			SceneFire:    lipgloss.NewStyle().Bold(true),
 			SceneWater:   lipgloss.NewStyle(),
-			SceneAccent:  lipgloss.NewStyle().Bold(true),
 			SceneGlow:    lipgloss.NewStyle().Bold(true),
-			SceneFocus:   lipgloss.NewStyle(),
 		}
 	}
 
@@ -307,10 +293,7 @@ func buildTheme(p themePalette, noColor bool) Theme {
 		PlayingPill:  lipgloss.NewStyle().Foreground(green).Bold(true),
 		PausedPill:   lipgloss.NewStyle().Foreground(amber).Bold(true),
 		SleptPill:    lipgloss.NewStyle().Foreground(highlight).Bold(true),
-		Card:         lipgloss.NewStyle().Border(lipgloss.RoundedBorder()).BorderForeground(border).Padding(0, 1),
-		CardTitle:    lipgloss.NewStyle().Foreground(accent).Bold(true),
 		Border:       lipgloss.NewStyle().Foreground(border),
-		Cursor:       lipgloss.NewStyle().Foreground(accent).Bold(true),
 		SelectedRow:  lipgloss.NewStyle().Foreground(fg).Bold(true),
 		NormalRow:    lipgloss.NewStyle().Foreground(fg),
 		MutePill:     lipgloss.NewStyle().Foreground(red).Bold(true),
@@ -324,7 +307,6 @@ func buildTheme(p themePalette, noColor bool) Theme {
 		PresetNum:    lipgloss.NewStyle().Foreground(highlight).Bold(true),
 		TimerFocus:   lipgloss.NewStyle().Foreground(green).Bold(true),
 		TimerBreak:   lipgloss.NewStyle().Foreground(teal).Bold(true),
-		ProgressFill: lipgloss.NewStyle().Foreground(green),
 		ProgressDim:  lipgloss.NewStyle().Foreground(dimFill),
 		Sparkline:    lipgloss.NewStyle().Foreground(teal),
 		Footer:       lipgloss.NewStyle().Foreground(muted),
@@ -332,14 +314,11 @@ func buildTheme(p themePalette, noColor bool) Theme {
 		HelpHeader:   lipgloss.NewStyle().Foreground(accent).Bold(true),
 		HelpKey:      lipgloss.NewStyle().Foreground(highlight).Bold(true),
 		HelpDesc:     lipgloss.NewStyle().Foreground(fg),
-		SceneFrame:   lipgloss.NewStyle().Foreground(border),
 		SceneSky:     lipgloss.NewStyle().Foreground(muted),
 		SceneWarm:    lipgloss.NewStyle().Foreground(amber),
 		SceneFire:    lipgloss.NewStyle().Foreground(red).Bold(true),
 		SceneWater:   lipgloss.NewStyle().Foreground(teal),
-		SceneAccent:  lipgloss.NewStyle().Foreground(accent),
 		SceneGlow:    lipgloss.NewStyle().Foreground(highlight).Bold(true),
-		SceneFocus:   lipgloss.NewStyle().Foreground(green),
 		scene:        p.scene,
 	}
 }

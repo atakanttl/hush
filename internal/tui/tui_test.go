@@ -262,7 +262,7 @@ func TestPickerLoadAndDeleteWithConfirm(t *testing.T) {
 	// Move past all the built-ins to the first custom preset.
 	firstCustom := len(preset.BuiltIns())
 	for i := 0; i < firstCustom; i++ {
-		m, _ = sendKey(m, "down")
+		m, _ = sendKey(m, "right")
 	}
 	if m.pickerIdx != firstCustom {
 		t.Fatalf("pickerIdx = %d, want %d", m.pickerIdx, firstCustom)
@@ -507,7 +507,7 @@ func TestFooterWidthsAndRequiredItems(t *testing.T) {
 	}
 
 	got80 := renderFooterLine(items, 80, lipgloss.NewStyle())
-	want80 := "↑↓ channel  ←→ level  space pause  1-9 preset  f focus  m mute  ? help  q quit"
+	want80 := "↑↓ channel  ←→ level  space pause  f focus  G set timer  ? help  q quit"
 	if got80 != want80 {
 		t.Fatalf("80-col footer:\n got: %q\nwant: %q", got80, want80)
 	}
@@ -867,10 +867,10 @@ func TestMouseInteractions(t *testing.T) {
 		m = sendWindow(m, sz[0], sz[1])
 		m, _ = sendKey(m, "1") // Reset to Deep Work
 		l := computeLayout(m.width, m.height, m.showViz, m.showAnim)
-		_, spans := m.presetPillLayout(l.statusCardW - 4)
+		_, spans := m.presetPillLayout(m.width - 4)
 		pill2 := spans[1]
-		clickX := l.statusCardX + 2 + pill2.startX + 1
-		clickY := l.statusCardY + 1 + l.pad
+		clickX := 2 + pill2.startX + 1
+		clickY := l.presetY
 		next, _ = m.Update(tea.MouseMsg{
 			X:      clickX,
 			Y:      clickY,
@@ -1318,21 +1318,12 @@ func TestWideLayoutAndUntitledScene(t *testing.T) {
 		m = sendWindow(m, w, h)
 		out := ansi.Strip(m.View())
 		rows := strings.Split(out, "\n")
-		if strings.Contains(strings.ToUpper(out), "LOFI WINDOW") || !strings.HasPrefix(rows[1], "╭─ MIXER ") || !strings.Contains(out, "\n╭─ SESSION ") {
-			t.Fatalf("expected stacked mixer and session on the left:\n%s", out)
+		left, _, ok := strings.Cut(rows[4], "MIXER")
+		if !ok || lipgloss.Width(left) < w/2 || strings.ContainsAny(out, "╭╮╰╯") {
+			t.Fatalf("%dx%d: expected borderless scene left of mixer:\n%s", w, h, out)
 		}
-		left, top, ok := strings.Cut(rows[1], " ╭")
-		lw := lipgloss.Width(left)
-		if !ok || lw*100 < 52*w || lw*100 > 56*w || top != strings.Repeat("─", w-lw-3)+"╮" {
-			t.Fatalf("%dx%d: wrong split or titled right border: %s", w, h, rows[1])
-		}
-		for _, row := range rows[2 : h-2] {
-			if !strings.HasPrefix(ansi.Cut(row, lw+1, w), "│ ") || !strings.HasSuffix(row, " │") {
-				t.Fatalf("scene didn't span right column: %q", row)
-			}
-		}
-		if !strings.HasSuffix(rows[h-2], "╰"+strings.Repeat("─", w-lw-3)+"╯") || !strings.ContainsAny(out, "▀▄") {
-			t.Fatalf("missing scene or lower border:\n%s", out)
+		if !strings.ContainsAny(ansi.Cut(rows[7], 0, w/2)+ansi.Cut(rows[8], 0, w/2)+ansi.Cut(rows[9], 0, w/2), "▀▄░▒▓█") || !strings.Contains(rows[h-5], "9 Ferry") {
+			t.Fatalf("missing scene or named preset strip:\n%s", out)
 		}
 	}
 }
@@ -1348,8 +1339,7 @@ func TestFullSceneControls(t *testing.T) {
 		m = sendWindow(m, sz[0], sz[1])
 		out := ansi.Strip(m.View())
 		rows := strings.Split(out, "\n")
-		border := strings.Repeat("─", sz[0]-2)
-		if len(rows) != sz[1] || rows[1] != "╭"+border+"╮" || rows[sz[1]-2] != "╰"+border+"╯" ||
+		if len(rows) != sz[1] || strings.ContainsAny(out, "╭╮╰╯") || !strings.Contains(out, "tab mixer") ||
 			strings.Contains(out, "MIXER") || strings.Contains(out, "SESSION") || !strings.ContainsAny(out, "▀▄") {
 			t.Fatalf("full scene doesn't fill the main area:\n%s", out)
 		}
@@ -1359,7 +1349,7 @@ func TestFullSceneControls(t *testing.T) {
 			{X: lay.sliderX, Y: lay.chCardY + lay.pad + 1, Button: tea.MouseButtonLeft, Action: tea.MouseActionPress},
 			{X: lay.sliderX + 2, Y: lay.chCardY + lay.pad + 3, Button: tea.MouseButtonLeft, Action: tea.MouseActionMotion},
 			{X: 10, Y: 4, Button: tea.MouseButtonWheelDown},
-			{X: 15, Y: lay.statusCardY + lay.pad + 1, Button: tea.MouseButtonLeft, Action: tea.MouseActionPress},
+			{X: 15, Y: lay.presetY, Button: tea.MouseButtonLeft, Action: tea.MouseActionPress},
 		} {
 			next, _ := m.Update(msg)
 			m = next.(Model)
@@ -1390,7 +1380,7 @@ func TestFocusSceneSwitching(t *testing.T) {
 	m, _ := newTestModel(t, false)
 	m, _ = sendKey(m, "a")
 	m, _ = sendKey(m, "f")
-	if !m.fullScene || !m.showAnim || !strings.Contains(m.View(), "Focus 25:00") {
+	if !m.fullScene || !m.showAnim || !strings.Contains(m.View(), "FOCUS") || !strings.Contains(m.View(), clockRows("25:00")[0]) {
 		t.Fatal("f didn't open the scene with a countdown")
 	}
 	m, _ = sendKey(m, "tab")
