@@ -1,187 +1,253 @@
-# hush
+<p align="center">
+  <picture>
+    <source media="(prefers-reduced-motion: reduce)" srcset="docs/assets/banner.png">
+    <img src="docs/assets/banner.gif" width="100%" alt="hush — a moonlit observatory beneath a shooting star">
+  </picture>
+</p>
 
-A minimal terminal ambient soundscape & focus mixer written in Go. Every sound — brown noise, pink noise, rain, wind, ocean waves, harmonic drone, fireplace crackle, distant thunder, vinyl crackle, night crickets, and a singing-bowl focus bell — is synthesized procedurally in real time at 44.1 kHz stereo with zero bundled audio files and no CGO required.
+<p align="center">
+  <strong>Mix ambient sounds and set a focus timer in your terminal.</strong><br>
+  Hush generates every sound in real time, from rolling thunder to the crackle of a vinyl record.
+</p>
 
-## Install & Build
+<p align="center">
+  <a href="#quick-start">Quick start</a> ·
+  <a href="#soundscapes">Soundscapes</a> ·
+  <a href="#focus-and-breaks">Focus and breaks</a> ·
+  <a href="#controls">Controls</a> ·
+  <a href="#command-line">Command line</a>
+</p>
+
+<p align="center">
+  <picture>
+    <source media="(prefers-reduced-motion: reduce)" srcset="docs/assets/demo.png">
+    <img src="docs/assets/demo.gif" width="100%" alt="The Hush mixer turns down the rain, switches from Rainy Night to Cabin Fire and Ocean, then starts a 25-minute focus session beside a lighthouse.">
+  </picture>
+</p>
+
+## Quick start
+
+With [Go](https://go.dev/dl/) 1.27.5 or newer installed, clone the repo and open the mixer:
 
 ```sh
-make build
+git clone https://github.com/atakanttl/hush.git
+cd hush
+go build -o hush ./cmd/hush
 ./hush
 ```
 
-Or run directly:
+Press **`2`** for Rainy Night. Select a sound with `↑` `↓`, adjust its level with `←` `→`, then press `P` to save your mix. Press `?` for help or `q` to quit.
+
+You can also run `go run ./cmd/hush` without a separate build step. Hush uses pure Go to synthesize 44.1 kHz stereo audio. No bundled recordings or CGO required.
+
+## Soundscapes
+
+Press `1`–`9` to crossfade between presets. Each has its own animated scene. At 100 columns or wider, the scene sits beside the mixer. Press `Tab` for the full view at any width.
+
+![Nine presets in keyboard order: 1 Deep Work, 2 Rainy Night, 3 Cabin Fire, 4 Midnight Drone, 5 Ocean, 6 Stormwatch, 7 Porch Light, 8 Side B, 9 Last Ferry.](docs/assets/scenes.png)
+
+<details>
+<summary><strong>What’s in each preset?</strong></summary>
+
+| Key | Preset | Channel levels |
+| :--: | :-- | :-- |
+| `1` | Deep Work | Brown 85%, pink 65%, drone 70% |
+| `2` | Rainy Night | Rain 95%, brown 75%, wind 70% |
+| `3` | Cabin Fire | Fire 90%, rain 80%, wind 65% |
+| `4` | Midnight Drone | Drone 90%, brown 75%, wind 60% |
+| `5` | Ocean | Waves 95%, brown 70%, wind 60% |
+| `6` | Stormwatch | Rain 88%, thunder 84%, wind 72%, brown 58% |
+| `7` | Porch Light | Fire 83%, crickets 74%, wind 62% |
+| `8` | Side B | Vinyl 84%, drone 77%, pink 55% |
+| `9` | Last Ferry | Waves 86%, rain 68%, wind 57%, drone 75% |
+
+Custom mixes and shallow scene strips use the coastal panorama. The art respects `NO_COLOR`.
+
+</details>
+
+To build your own soundscape, give each channel a level from `0` to `100`. Try a storm heard over an old record:
 
 ```sh
-go run ./cmd/hush
+./hush --mix "rain:85,thunder:55,vinyl:25" --warmth 1
 ```
 
-## Usage
+<details>
+<summary><strong>All 10 channels and sound settings</strong></summary>
 
-```text
-hush [flags]                                  # Interactive TUI mixer
-hush --no-tui --preset "Rainy Night"          # Headless playback (background / tmux)
-hush --list-presets                           # Print built-in + saved presets and exit
-hush ctl [ctl-flags] <cmd> [args...]          # Control a running hush instance
-hush render [render-flags] <out.wav>          # Offline render to 32-bit float WAV
-```
+| Channels | Sound |
+| :-- | :-- |
+| `brown`, `pink` | Deep brown noise and brighter pink noise |
+| `rain`, `wind`, `waves` | Rainfall, gusts of wind and ocean swells |
+| `fire`, `thunder` | Fireplace crackle and distant, rolling thunder |
+| `vinyl`, `crickets` | Turntable hiss and pops, and a chorus of night crickets |
+| `drone` | A sustained harmonic tone with an adjustable root note |
 
-### CLI Flags
+Use `--key` to tune the drone. For binaural beats, put on headphones and set `--binaural` to `4`, `7` or `10` Hz. This offsets the drone’s fundamental and octave between the left and right channels. Set it to `0` to turn the effect off.
 
-| Flag | Default | Description |
-|---|---|---|
-| `--preset <name>` | config `last_preset`, else `Deep Work` | Starting preset (case-insensitive, whitespace collapsed) |
-| `--mix <spec>` | `""` | Ad-hoc mix string (e.g. `brown:85,rain:95,thunder:60`; overrides `--preset`) |
-| `--break-preset <name>` | `""` | Preset to automatically crossfade to during focus breaks, returning to your focus mix afterward |
-| `--volume <0-100>` | config `master`, else `75` | Initial master volume |
-| `--focus <dur>` | `""` | Start focus timer immediately (`25m`, `1h30m`, or bare minutes like `25`) |
-| `--break <dur>` | `5m` | Break duration after each focus period |
-| `--sleep <dur>` | `""` | Fade out over the final `min(15s, dur)` then stop |
-| `--key <note>` | preset key, else `C` | Drone root key: `C`, `D`, `Eb`, `F`, `G`, `A`, `Bb` |
-| `--binaural <0\|4\|7\|10>` | `0` | Drone binaural beat split in Hz (`0` off, `4` theta, `7` theta-alpha, `10` alpha; headphones recommended) |
-| `--warmth <-2..+2>` | `0` | Master warmth tilt filter (`-2` bright/crisp .. `0` flat .. `+2` warm/dark) |
-| `--notify` | `false` | Send native desktop notifications on timer transitions (`osascript` on macOS, `notify-send` on Linux) |
-| `--on-transition <cmd>` | `""` | Shell command hook run asynchronously on timer transitions (`HUSH_EVENT`, `HUSH_PHASE`, `HUSH_CYCLE`, `HUSH_PRESET`) |
-| `--socket <path>` | `$XDG_RUNTIME_DIR/hush.sock` or `/tmp/hush-<uid>.sock` | Unix domain socket path for `hush ctl` |
-| `--no-socket` | `false` | Disable the remote control Unix socket |
-| `--no-tui` | `false` | Run headless without TUI (also automatic when stdout is not a TTY) |
-| `--list-presets` | `false` | List built-in and saved presets and exit without opening audio |
-| `--theme <name>` | config, else auto | TUI theme: `dusk`, `paper`, `forest`, `ember`, `slate`, `mist` |
-| `-h`, `--help` | | Print usage |
-
-Durations accept Go duration syntax (`25m`, `1h30m`, `5s`) or a bare integer representing minutes, and must be `> 0` and `<= 24h`.
-
-## Channels (10 Procedural Generators)
-
-`brown` · `pink` · `rain` · `wind` · `waves` · `drone` · `fire` · `thunder` · `vinyl` · `crickets`
-
-- **Thunder**: Distant low-rumble rolling thunder swells with organic stereo width.
-- **Vinyl**: Subtle warm turntable surface hiss with realistic stochastic dust pops and crackles.
-- **Crickets**: Nighttime chorus of harmonic cricket chirps with slow spatial drift.
-- **Drone Binaural Mode**: Splits the Drone fundamental and octave slightly across L/R (`4 Hz`, `7 Hz`, or `10 Hz`) with smooth frequency glides.
-- **Master Warmth Tilt**: 1st-order tilt EQ centered at 1 kHz (`-2` crisp/bright through `+2` warm/dark) applied smoothly on the master bus.
-
-## Built-in Presets
-
-| # | Preset | Mix |
-|---|---|---|
-| `1` | **Deep Work** | Brown 85%, Pink 65%, Drone 70% |
-| `2` | **Rainy Night** | Rain 95%, Brown 75%, Wind 70% |
-| `3` | **Cabin Fire** | Fire 90%, Rain 80%, Wind 65% |
-| `4` | **Midnight Drone** | Drone 90%, Brown 75%, Wind 60% |
-| `5` | **Ocean** | Waves 95%, Brown 70%, Wind 60% |
-| `6` | **Stormwatch** | Rain 88%, Thunder 84%, Wind 72%, Brown 58% |
-| `7` | **Porch Light** | Fire 83%, Crickets 74%, Wind 62% |
-| `8` | **Side B** | Vinyl 84%, Drone 77%, Pink 55% |
-| `9` | **Last Ferry** | Waves 86%, Drone 75%, Rain 68%, Wind 57% |
-
-Custom presets and preferences are stored in `$XDG_CONFIG_HOME/hush/config.json` (default `~/.config/hush/config.json`). Completed focus cycles and minutes are tracked per day in `stats.json` alongside `config.json`.
-
-## Animated scenes
-
-Each built-in preset has its own pixel art. Switch with `1`–`9` or the `p` picker. At 100 columns or wider the scene sits beside the mixer; press `Tab` for a full view on smaller screens. Starting focus also opens the full view. Custom mixes and shallow strips use the coastal panorama. The art respects `NO_COLOR`.
-
-## Keybindings & Mouse Support
-
-| Key | Action |
-|---|---|
-| `↑`/`↓`, `k`/`j` | Select channel |
-| `←`/`→`, `h`/`l` | Adjust selected channel ±5% (`H`/`L`: ±1%) |
-| `-` / `+` (`=`), `[` / `]` | Adjust master volume ±5% |
-| `m` / `s` | Toggle mute / solo on selected channel |
-| `u` | Clear all mutes and solos |
-| `U`, `ctrl+z` | Undo last mix / preset / mute-solo change (up to 32 steps) |
-| `space` | Pause / resume (300 ms fade) |
-| `1`–`9` | Load built-in preset (1.5 s crossfade) |
-| `p` | Open preset picker (`enter` load, `d` delete custom, `esc` close) |
-| `P` | Save current audible mix as a custom preset |
-| `c` | Copy shareable `--mix` string to clipboard (OSC 52) |
-| `n` / `N` | Cycle drone key next / previous (2 s glide) |
-| `B` | Cycle Drone binaural beat (`off → 4 → 7 → 10 Hz`) |
-| `w` / `W` | Adjust master warmth tilt (`-2` .. `+2`) |
-| `f` / `F` | Start or pause focus timer / stop & reset focus timer |
-| `g` | Cycle focus length while stopped (`25/5`, `50/10`, custom) |
-| `b` | Ring test bell |
-| `z` | Cycle sleep timer (`off → 15m → 30m → 45m → 60m → off`) |
-| `v` | Toggle level visualizer |
-| `a` | Show or hide the scene |
-| `Tab` / `Esc` | Toggle full scene / return to the mixer |
-| `t` | Cycle color theme |
-| `?` | Toggle shortcut help sheet |
-| `q`, `ctrl+c` | Quit with 200 ms fade |
-
-**Mouse support**: Click any channel row to select it, click or drag along a channel slider to set its level directly, scroll wheel up/down over the mixer to nudge the selected channel ±5%, and click built-in preset pills in the status bar to crossfade presets.
-
-## Focus Workflow Examples
+`--warmth` adjusts the whole mix with a tilt EQ centered at 1 kHz, from bright (`-2`) through flat (`0`) to warm (`2`).
 
 ```sh
-# Focus session with automatic break soundscape, desktop notifications, and hook script
-hush --preset "Deep Work" --break-preset "Ocean" --focus 25m --break 5m \
-     --notify --on-transition 'echo "$HUSH_EVENT cycle=$HUSH_CYCLE preset=$HUSH_PRESET" >> ~/focus.log'
-
-# Launch directly into a shareable ad-hoc mix with warm tilt and 4 Hz binaural drone
-hush --mix "brown:75,rain:85,thunder:55,vinyl:25,drone:60" --binaural 4 --warmth 1
+./hush --mix "brown:75,rain:85,drone:60" --key Eb --binaural 4 --warmth 1
 ```
 
-## Remote Control (`hush ctl`)
+</details>
 
-Both interactive TUI and headless (`--no-tui`) sessions expose a local Unix domain socket (unless `--no-socket` is set) so status bars, window manager hotkeys, and scripts can inspect or control playback:
+## Focus and breaks
+
+Press `f` to start a 25-minute focus session in full view. A singing bowl marks the start of each break and the return to work. Press `Tab` to adjust your mix without stopping the timer.
+
+To work to the sound of rain and spend each five-minute break by the ocean:
 
 ```sh
-# Inspect live status (human-readable or JSON for waybar/tmux/jq)
-hush ctl status
-hush ctl --json status
-
-# Playback, volume, presets, and channels
-hush ctl toggle
-hush ctl pause
-hush ctl resume
-hush ctl vol 80
-hush ctl vol -10
-hush ctl preset "Rainy Night"
-hush ctl set thunder 60
-hush ctl mix "brown:80,rain:90,crickets:35"
-
-# Drone key, binaural beat, master warmth, bell, timers, and quit
-hush ctl key Eb
-hush ctl binaural 7
-hush ctl warmth 1
-hush ctl bell
-hush ctl focus start
-hush ctl sleep 30m
-hush ctl quit
+./hush --preset "Rainy Night" --focus 25m --break 5m --break-preset Ocean
 ```
 
-Use `--socket <path>` on both `hush` and `hush ctl` to target a custom socket path.
+Hush crossfades back to your work mix when the break ends. For a single countdown instead, use `./hush --preset "Cabin Fire" --sleep 45m` to fade out at bedtime.
 
-## Offline Rendering (`hush render`)
+<details>
+<summary><strong>Notifications, shell hooks and focus history</strong></summary>
 
-`hush render` renders through the exact same real-time DSP mixer without opening an audio device and writes a deterministic 32-bit IEEE float WAV (44.1 kHz, stereo):
+`--notify` sends desktop notifications using `osascript` on macOS or `notify-send` on Linux. `--on-transition` runs a shell command asynchronously when a focus period, break or sleep timer ends.
 
 ```sh
-# Render 30 seconds of a preset
-hush render --preset "Rainy Night" --seconds 30 out/rainy-night.wav
-
-# Render an ad-hoc mix with binaural drone and warm tilt
-hush render --mix "brown:80,rain:90,thunder:55,drone:65" --binaural 4 --warmth 1 --seconds 30 out/storm.wav
-
-# Render a solo channel at 100%
-hush render --channel thunder --seconds 30 out/thunder.wav
-
-# Combine multiple solo channels with a custom key and seed
-hush render --channel drone --channel wind --key Eb --seed 42 --seconds 60 out/drone-wind.wav
-
-# Render all 5 presets and all 10 channels into out/
-make render-samples
+./hush --focus 25m --break 5m --notify \
+  --on-transition 'echo "$HUSH_EVENT cycle=$HUSH_CYCLE phase=$HUSH_PHASE preset=$HUSH_PRESET" >> ~/focus.log'
 ```
 
-## Development
+Hush stores presets and preferences in `$XDG_CONFIG_HOME/hush/config.json` (default `~/.config/hush/config.json`). It records completed focus cycles and minutes per day in `stats.json` alongside that file.
+
+</details>
+
+## Controls
+
+Click a channel to select it, drag a slider to set its level, or scroll over the mixer to adjust the selected channel. Click a preset number to switch mixes.
+
+<details>
+<summary><strong>Keyboard shortcuts</strong></summary>
+
+| Mixer | Action |
+| :-- | :-- |
+| `↑` `↓` or `k` `j` | Select a channel |
+| `←` `→` or `h` `l` | Adjust the selected level by 5% (`H` `L` for 1%) |
+| `-` `+` or `[` `]` | Adjust master volume by 5% (`=` also raises it) |
+| `m` / `s` / `u` | Mute / solo / clear all mutes and solos |
+| `U` or `Ctrl+Z` | Undo a mix, preset, mute or solo change (up to 32 steps) |
+| `Space` | Pause or resume with a short fade |
+| `1`–`9` | Crossfade to a preset over 1.5 seconds |
+| `p` / `P` | Open the preset picker / save the audible mix |
+| `Enter` / `d` | Load a preset / delete a custom preset in the picker |
+| `c` | Copy a shareable `--mix` value in terminals that support OSC 52 |
+| `n` / `N` | Change the drone key with a two-second glide |
+| `B` | Cycle binaural beats: off, 4, 7 or 10 Hz |
+| `w` / `W` | Make the mix warmer / brighter |
+
+| Timers and display | Action |
+| :-- | :-- |
+| `f` / `F` | Start, pause or resume focus / stop and reset |
+| `g` / `G` | Cycle lengths while stopped / enter a custom duration such as `45/10` |
+| `b` | Ring the focus bell |
+| `z` | Cycle the sleep timer: off, 15, 30, 45 or 60 minutes |
+| `v` / `a` | Toggle the level visualizer / animated scene |
+| `Tab` / `Esc` | Toggle the full scene / return to the mixer |
+| `t` | Cycle color themes |
+| `?` | Show or hide shortcuts |
+| `q` or `Ctrl+C` | Fade out and quit |
+
+</details>
+
+## Command line
+
+Run Hush without the interface, control a running session from another terminal, or export audio without opening a sound device.
 
 ```sh
-make vet
-make test
-make bench
+./hush --list-presets
+./hush --no-tui --preset "Last Ferry" --sleep 30m
 ```
+
+<details>
+<summary><strong>Playback flags</strong></summary>
+
+| Flag | Description |
+| :-- | :-- |
+| `--preset <name>` | Start with a saved or built-in preset. Defaults to the last preset, then Deep Work. Names are case-insensitive. |
+| `--mix <spec>` | Set channel levels, e.g. `brown:85,rain:95,thunder:60`. Overrides `--preset`. |
+| `--volume <0-100>` | Set master volume. Defaults to the saved value or 75. |
+| `--focus <duration>` | Start a focus session immediately. |
+| `--break <duration>` | Set the break length (default `5m`). |
+| `--break-preset <name>` | Switch to this preset during breaks. |
+| `--sleep <duration>` | Fade out over the final 15 seconds or the entire duration if shorter. |
+| `--key <note>` | Set the drone root to `C`, `D`, `Eb`, `F`, `G`, `A` or `Bb`. Defaults to the preset key or `C`. |
+| `--binaural <Hz>` | Set the drone split to `4`, `7`, `10` or `0` (off, default). |
+| `--warmth <step>` | Adjust the tone from `-2` to `2` (default `0`). |
+| `--notify` | Send desktop notifications on timer transitions. |
+| `--on-transition <cmd>` | Run a shell command on timer transitions. |
+| `--socket <path>` | Choose a Unix socket for remote control. |
+| `--no-socket` | Disable remote control. |
+| `--no-tui` | Play without the interface. Automatic when stdout is not a terminal. |
+| `--list-presets` | List built-in and saved presets, then exit without opening audio. |
+| `--theme <name>` | Choose `dusk`, `paper`, `forest`, `ember`, `slate` or `mist`. Defaults to the saved theme or automatic selection. |
+| `-h`, `--help` | Show usage. |
+
+Durations accept Go syntax (`25m`, `1h30m`, `5s`) or a whole number of minutes. Use a positive duration up to 24 hours.
+
+</details>
+
+<details>
+<summary><strong>Remote control with <code>hush ctl</code></strong></summary>
+
+From another terminal, a hotkey or a status bar, send commands to either an interactive or a headless session:
+
+```sh
+./hush ctl status
+./hush ctl --json status
+./hush ctl toggle                 # or pause / resume
+./hush ctl vol 80
+./hush ctl vol -10
+./hush ctl preset "Rainy Night"
+./hush ctl set thunder 60
+./hush ctl mix "brown:80,rain:90,crickets:35"
+./hush ctl key Eb
+./hush ctl binaural 7
+./hush ctl warmth 1
+./hush ctl bell
+./hush ctl focus start            # or pause / stop
+./hush ctl sleep 30m              # or off
+./hush ctl quit
+```
+
+The default socket is `$XDG_RUNTIME_DIR/hush.sock` or `hush-<uid>.sock` in the system temporary directory. For a custom location, pass the same `--socket <path>` to `./hush` and `./hush ctl`.
+
+</details>
+
+<details>
+<summary><strong>WAV export with <code>hush render</code></strong></summary>
+
+The offline renderer uses the same mixer as live playback. It writes deterministic 32-bit float stereo WAV files at 44.1 kHz. Choose a preset, supply a mix or repeat `--channel` to isolate sounds at full level.
+
+```sh
+./hush render --preset "Rainy Night" --seconds 30 rainy-night.wav
+./hush render --mix "rain:90,thunder:55,drone:60" --warmth 1 --binaural 4 storm.wav
+./hush render --channel thunder --seconds 10 thunder.wav
+./hush render --channel drone --channel wind --key Eb --seed 42 drone-wind.wav
+```
+
+The defaults are 30 seconds, seed `1` and volume `100`. Run `./hush render --help` for all options.
+
+</details>
+
+<details>
+<summary><strong>Development</strong></summary>
+
+```sh
+make build           # Build ./hush
+make vet             # Run go vet
+make test            # Run tests with the race detector
+make bench           # Benchmark the mixer
+make render-samples  # Render all 9 presets and 10 channels to out/
+```
+
+</details>
 
 ## License
 
-MIT — see [LICENSE](LICENSE).
+[MIT](LICENSE)
