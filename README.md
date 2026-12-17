@@ -27,18 +27,20 @@
 
 ## Quick start
 
-With [Go](https://go.dev/dl/) 1.27.5 or newer installed, clone the repo and open the mixer:
+With [Go](https://go.dev/dl/) 1.27.5 or newer installed, clone the repo, install `hush`, and open the mixer:
 
 ```sh
 git clone https://github.com/atakanttl/hush.git
 cd hush
-go build -o hush ./cmd/hush
-./hush
+go install ./cmd/hush
+hush
 ```
+
+Make sure `$(go env GOPATH)/bin` is on your `PATH`, or build and run it in place with `go build -o hush ./cmd/hush && ./hush`.
 
 Press **`2`** for Rainy Night. Select a sound with `↑` `↓`, adjust its level with `←` `→`, then press `P` to save your mix. Press `?` for help or `q` to quit.
 
-You can also run `go run ./cmd/hush` without a separate build step. Hush uses pure Go to synthesize 44.1 kHz stereo audio. No bundled recordings or CGO required.
+You can also run `go run ./cmd/hush` without installing. Hush uses pure Go to synthesize 44.1 kHz stereo audio. No bundled recordings or CGO required.
 
 ## Soundscapes
 
