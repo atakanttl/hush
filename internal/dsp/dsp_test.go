@@ -435,39 +435,56 @@ func TestOscillatorLongRunStability(t *testing.T) {
 
 func TestFireCracklePeaks(t *testing.T) {
 	// §4.8.7: Crackle peaks must stay <= -6 dBFS at level 100%.
-	// Also verify overall Fire stays within sanity limits.
-	fg := NewFireGen(777)
-	// Measure isolated crackle pop peaks after applying ChanFire calibration.
+	// Exercise the same impulse, resonance and decay as the live renderer.
+	rng := NewRNG(777)
 	maxCrackle := 0.0
-	calib := ChannelCalibration[ChanFire]
 	for iter := 0; iter < 500; iter++ {
-		fg.triggerCrackle()
-		for vi := range fg.voices {
-			v := &fg.voices[vi]
-			if !v.active || v.kind != fireVoiceCrackle {
-				continue
-			}
-			for s := 0; s < 512 && v.active; s++ {
-				out := v.bp.Process(fg.rng.Float() * v.amp)
-				sl := math.Abs(out*v.panL) * calib
-				sr := math.Abs(out*v.panR) * calib
-				if sl > maxCrackle {
-					maxCrackle = sl
-				}
-				if sr > maxCrackle {
-					maxCrackle = sr
-				}
-				v.amp *= v.decayMul
-				if v.amp < VoiceReleaseThreshold {
-					v.active = false
-				}
-			}
+		p := newFirePop(&rng, rng.Float01(), rng.Range(.1, .9))
+		gain := max(p.panL, p.panR) * ChannelCalibration[ChanFire]
+		for p.amp >= VoiceReleaseThreshold {
+			maxCrackle = max(maxCrackle, math.Abs(p.sample(rng.Float()))*gain)
 		}
 	}
 	pkDB := 20.0 * math.Log10(math.Max(maxCrackle, 1e-12))
 	t.Logf("Fire isolated crackle peak = %.2f dBFS (%.4f)", pkDB, maxCrackle)
 	if pkDB > -6.0 {
 		t.Errorf("Fire crackle peak = %.2f dBFS, want <= -6 dBFS", pkDB)
+	}
+}
+
+func TestFireTexture(t *testing.T) {
+	const seconds = 8
+	l, r := renderChannel(ChanFire, seconds, 42, KeyC)
+	mono := monoMix(l, r)
+	freqs, psd := analysis.WelchPSD(mono, SampleRate, 4096)
+	sub := analysis.BandPower(freqs, psd, 0, 60)
+	total := analysis.BandPower(freqs, psd, 0, SampleRate/2)
+	if sub > .15*total {
+		t.Errorf("sub-bass dominates the hearth: %.1f%% below 60 Hz", 100*sub/total)
+	}
+
+	// Count distinct bright attacks above the hiss, ignoring the quieter
+	// ticks. A sustained noise bed must not pass just by getting brighter.
+	var hp Biquad
+	hp.SetHighPass(4000, math.Sqrt2/2, SampleRate)
+	last, attacks, rapid := -SampleRate, 0, 0
+	for i, x := range mono {
+		if math.Abs(hp.Process(x)) > .12 {
+			if gap := i - last; gap > SampleRate/100 {
+				attacks++
+				// Frequent loud hits within 35 ms fuse into a dry crunch.
+				if gap < 35*SampleRate/1000 {
+					rapid++
+				}
+			}
+			last = i
+		}
+	}
+	if attacks < seconds*2 || attacks > seconds*25 {
+		t.Errorf("got %d distinct fire crackles in %d s", attacks, seconds)
+	}
+	if rapid > attacks/4 {
+		t.Errorf("%d of %d fire crackles landed too close together", rapid, attacks)
 	}
 }
 
