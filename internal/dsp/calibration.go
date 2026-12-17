@@ -11,7 +11,7 @@ var ChannelCalibration = [NumChannels]float64{
 	ChanWaves:    2.85,
 	ChanDrone:    0.160,
 	ChanFire:     0.843,
-	ChanThunder:  3.38,
+	ChanThunder:  6.52,
 	ChanVinyl:    4.80,
 	ChanCrickets: 0.917,
 }
